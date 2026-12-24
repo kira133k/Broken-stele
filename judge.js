@@ -9,7 +9,7 @@ const TAGS = {
   octal: '不知道 0 開頭是八進位', hex: '十六進位換算錯', overflow: '不知道會溢位', quoteType: '單引號和雙引號分不清', type: '型態選錯', align: '靠左、靠右弄反', zero: '補零規則弄錯', trunc: '以為小數是直接截斷', precision: '小數位數弄錯',
   amp: 'scanf 漏了 &', scanret: '不懂 scanf 的回傳值', scanfail: '不懂讀取失敗後的狀態', scanfType: 'scanf 的 %f 和 %lf 分不清', leadingzero: '沒發現數字開頭的 0 會消失', format: '格式和資料對不上', order: '敘述順序錯誤',
   quote: '引號沒有成對', bracket: '括號沒有成對', undeclared: '變數沒宣告', spelling: '函式名稱拼錯', name: '變數命名規則', output: '輸出內容不符', hardcode: '把答案寫死', expr: '運算式不完整', include: '標頭檔問題',
-  infinite: '迴圈停不下來', bounds: '陣列或記憶體超出範圍', pointer: '指標和值分不清', nullptr: '沒有檢查 NULL', dangling: '使用已經 free 的記憶體', free: 'free 用錯', leak: '忘記 free', recursion: '遞迴沒有停止條件', member: '結構成員用錯', array: '陣列用法錯誤', call: '函式呼叫錯誤', main: 'main 寫錯', slow: '結果正確但效率不夠', other: '其他'
+  infinite: '迴圈停不下來', bounds: '陣列或記憶體超出範圍', pointer: '指標和值分不清', nullptr: '沒有檢查 NULL', dangling: '使用已經 free 的記憶體', free: 'free 用錯', leak: '忘記 free', recursion: '遞迴沒有停止條件', member: '結構成員用錯', array: '陣列用法錯誤', call: '函式呼叫錯誤', main: 'main 寫錯', file: '檔案沒開成功、沒關，或模式選錯', slow: '結果正確但效率不夠', other: '其他'
 };
 const norm = s => String(s).replace(/\r/g, '').replace(/[ \t]+$/gm, '').replace(/\n+$/, '');
 /* swap 用一般文字寫，空白多少都能對上 */
@@ -22,9 +22,10 @@ function evaluate(L, src) {
   for (const [i, t] of (L.tests || []).entries()) {
     const s = swapSrc(t, src);
     if ((t.swap || t.mutate) && s === src) return { kind: 'swap', tag: 'hardcode', i, t, first };
-    const r = CVM.run(s, { stdin: t.in, maxSteps: L.maxSteps }); if (!first) first = r;
+    const r = CVM.run(s, { stdin: t.in, maxSteps: L.maxSteps, files: t.files || L.files, args: t.args || L.args }); if (!first) first = r;
     if (r.error) return { kind: 'error', tag: r.error.tag, i, t, r, first };
     if (norm(r.out) !== norm(t.out)) { const o = (L.outTag || []).find(x => new RegExp(x[0]).test(r.out)); return { kind: 'out', tag: o ? o[1] : i && (t.swap || t.mutate) ? 'hardcode' : r.warnings[0] ? r.warnings[0].tag : 'output', note: o && o[2], i, t, r, first }; }
+    const over = r.warnings.find(w => w.tag === 'bounds'); if (over) return { kind: 'must', tag: 'bounds', note: '輸出剛好是對的，但第 ' + over.line + ' 行有問題：' + over.zh.replace(/。$/, ''), i, t, r, first };
     if (i === 0) for (const m of L.must || []) if (!new RegExp(m[0]).test(src)) return { kind: 'must', tag: m[2], note: m[1], i, t, r, first };
     if (L.maxOps && r.ops > L.maxOps) return { kind: 'slow', tag: 'slow', i, t, r, first };
     if (L.noleak && r.leaks) return { kind: 'leak', tag: 'leak', i, t, r, first };
@@ -42,7 +43,7 @@ function validate(L, tags, sol) {
   const why = m => m === 'error' ? '執行錯誤' : m;
   if (['predict', 'type', 'trace'].includes(L.type)) {
     need('code', '程式碼'); if (E.length) return { E, W };
-    const r = CVM.run(L.code, { stdin: L.stdin });
+    const r = CVM.run(L.code, { stdin: L.stdin, files: L.files, args: L.args });
     if (r.error) E.push('程式第 ' + r.error.line + ' 行有錯：' + r.error.zh);
     r.warnings.forEach(w => W.push('第 ' + w.line + ' 行有警告：' + w.zh));
     if (!r.error && L.type === 'predict') {
