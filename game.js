@@ -177,7 +177,7 @@ function play(id, keep) {
   if (shut(byId[id])) return map();
   const L = byId[id], q = rec(id);
   R = Object.assign({ id, a: 0, h: 0, solved: false, was: !!q.s, src: '', order: [], picked: false, out: {} }, keep || {});
-  if (!keep) { R.src = S.draft[id] || L.start || L.code || ''; if (L.type === 'bug') R.src = L.code; if (L.type === 'parsons') { const all = [...L.lines, ...(L.fake || []).map(f => f.t)]; R.frag = all; R.pool = shuffle(all.map((_, i) => i), id); } }
+  if (!keep) { R.src = S.draft[id] || L.start || L.code || ''; if (L.type === 'bug') R.src = L.code; if (L.type === 'parsons') { const all = [...L.lines, ...(L.fake || []).map(f => f.t)]; const real = L.lines.length; R.frag = all; do R.pool = shuffle(all.map((_, i) => i)); while (real > 1 && R.pool.filter(k => k < real).every((k, i) => k === i)); } }
   app.innerHTML = `<header class="top c${look(chOf(L))} on-dark"><div class="wrap"><button id="back">${backTo()}</button><h1>${esc(L.title)}<small>${esc(L.id)}　${esc(L.concept || '')}</small></h1><button id="hint" ${(L.hints || []).length ? '' : 'hidden'}>提示</button></div></header>
   <div class="tale c${look(chOf(L))}"><div class="wrap">${golem(look(chOf(L)), false)}<div><div>${(L.story || []).map(p => `<p>${esc(p)}</p>`).join('')}</div></div></div></div>
   <div class="wrap play"><section id="work"><p class="ask">${esc(L.ask)}</p>${L.stdin && L.type !== 'write' ? `<p>鍵盤輸入：<code>${esc(L.stdin)}</code></p>` : ''}${L.args ? `<p>執行指令：<code>${esc(L.args.join(' '))}</code></p>` : ''}${L.files ? `<div class="cmp">${Object.entries(L.files).map(([n, t]) => fileBox(n, t)).join('')}</div>` : ''}${L.show ? `<div class="cmp"><div>${L.stdin ? `輸入 <code>${esc(L.stdin)}</code> 時，` : ''}輸出要長這樣${L.dots || /\t/.test(L.show) ? '（· 是空白，→ 是 tab）' : ''}<pre>${esc(L.dots || /\t/.test(L.show) ? vis(L.show) : L.show)}</pre></div></div>` : ''}<div id="act" style="display:grid;gap:14px"></div><div id="fb" aria-live="polite"></div></section><section class="stage" id="stage"></section></div>`;
@@ -189,7 +189,8 @@ function play(id, keep) {
 }
 const peeking = () => !!sandbox && sandbox.to === 'levels', backTo = () => peeking() ? '回關卡內容' : sandbox ? '回編輯器' : '回地圖';
 const leave = () => { if (sandbox) { const b = sandbox, id = R && R.id; sandbox = null; setCourse(b.C); S = b.S; R = null; if (b.to === 'levels') { lvSel = id || lvSel; return gate(levelsPage, 1); } return EDITOR.show(); } map(); scrollTo(0, 0); };
-const shuffle = (a, seed) => { let s = [...seed].reduce((n, c) => n * 31 + c.charCodeAt(0) | 0, 7); a = a.slice(); for (let i = a.length - 1; i > 0; i--) { s = Math.imul(s, 1103515245) + 12345 | 0; const j = (s >>> 8) % (i + 1);[a[i], a[j]] = [a[j], a[i]]; } return a; };
+/* 選項和碎片每次打開關卡都重新洗牌。碎片洗完如果剛好就是答案，再洗一次 */
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const fb = (h, c) => { const f = $('#fb'); if (f) f.innerHTML = h ? `<div class="fb ${c || ''}">${h}</div>` : ''; };
 const counted = () => !R.was && !sandbox;      // 通關後重玩不再累計，避免污染學習紀錄
 const miss = tag => { R.a++; if (counted()) { const q = rec(R.id); q.a++; tag = TAGS[tag] ? tag : 'other'; q.m[tag] = (q.m[tag] || 0) + 1; } save(); };
@@ -324,7 +325,7 @@ function quiz(L, src) {
 
 const ACT = {
   predict(L) {
-    const ch = R.pool || (R.pool = L.choices.map((c, i) => i));
+    const ch = R.pool || (R.pool = shuffle(L.choices.map((c, i) => i)));
     $('#act').innerHTML = codeView(L.code) + `<div class="cho">${ch.map(i => `<button data-i="${i}">${L.noout ? `<span class="plain">${esc(L.choices[i].t)}</span>` : `<pre>${esc(L.dots ? vis(L.choices[i].t) : L.choices[i].t)}</pre>`}</button>`).join('')}</div>`;
     $$('.cho button').forEach(b => b.onclick = () => { if (R.solved) return; const c = L.choices[b.dataset.i];
       if (c.ok) { b.classList.add('yes'); $$('.cho button').forEach(x => x.disabled = x !== b); solved(L); } else { b.classList.add('no'); b.disabled = true; miss(c.tag); fb(`<h3>不是這個</h3><p>${esc(c.why || '再讀一次程式。')}</p>`); } });
