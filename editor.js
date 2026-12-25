@@ -60,6 +60,8 @@ function readCourse() {
 }
 const readAll = () => { read(); readCourse(); };
 
+/* 自動登出前，把還沒存的表單收進草稿 */
+const save = () => { if (D && app && $('.edit form')) readAll(); };
 function show() {
   ({ app, esc, say } = GAME); const c = GAME.course(); let last = ''; try { last = localStorage.getItem('editor-last') || ''; } catch (_) {}
   if (!D) D = draft(last) || draft(c.id) || { course: clone(c), sols: {} };
@@ -111,5 +113,5 @@ const DO = new Proxy({
   copyF: () => GAME.copy($('#file').value, $('#file'))
 }, { get: (o, k) => o[k] || (String(k).startsWith('open:') ? async () => { readAll(); if (await GAME.useCourse(k.slice(5))) open(GAME.course()); else say('找不到這門課的檔案'); } : () => {}) });
 const mv = d => act(() => { const a = D.course.levels, j = sel + d; if (!a[j]) return; [a[sel], a[j]] = [a[j], a[sel]]; sel = j; });
-return { show };
+return { show, save };
 })();

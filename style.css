@@ -28,7 +28,6 @@ code{font-family:var(--mono);overflow-wrap:anywhere}
 .title p{max-width:23em;font-size:17px;margin-top:8px}
 .gate{background:#fff;border-radius:10px;padding:22px;max-width:440px;margin-top:22px;display:grid;gap:12px;box-shadow:0 10px 0 rgba(19,33,31,.18)}
 .gate label{font-weight:700}.gate small{color:var(--mut);font-size:14px;line-height:1.5}
-.gate details summary{cursor:pointer;text-decoration:underline;text-underline-offset:4px;min-height:44px;display:flex;align-items:center;font-weight:700}
 .rank{display:inline-flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:14px;background:#fff;border-radius:8px;padding:8px 16px;font-weight:700}
 .rank i{display:block;width:120px;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.rank i b{display:block;height:100%;background:var(--red)}
 
@@ -45,7 +44,6 @@ code{font-family:var(--mono);overflow-wrap:anywhere}
 .stone.next{background:#fff;box-shadow:inset -8px -8px 0 #e3dccb,0 0 0 4px var(--red)}.stone.boss{border-radius:5px;clip-path:polygon(0 12%,12% 0,88% 0,100% 12%,100% 100%,0 100%)}.stone.boss.next{box-shadow:inset 0 0 0 4px var(--red)}
 .seals{display:flex;gap:4px;height:14px}.seals i{width:14px;height:14px;border-radius:2px;background:#bdb59f}.seals i.y{background:var(--red)}
 .foot{padding-block:26px 40px;background:var(--ink);color:#fff}.foot .wrap{display:grid;gap:14px}.foot button.alt{background:transparent;color:#fff;box-shadow:inset 0 0 0 2px #fff}
-.foot textarea{color:var(--ink);font:14px/1.5 var(--mono);height:88px}
 @media(max-width:700px){.chap .wrap{grid-template-columns:minmax(0,1fr)}.chap .who{display:none}.stones{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* 關卡 */
@@ -117,3 +115,7 @@ td i{display:grid;place-items:center;width:36px;height:32px;border-radius:4px;fo
 .stone.shut:disabled{background:repeating-linear-gradient(135deg,#26322f 0 9px,#2e3b38 9px 18px);box-shadow:inset 0 0 0 2px #55645f;color:#e4e9e6}.stone.shut:disabled small{color:#e4e9e6}.stone.shut .seals i:not(.y){background:#55645f}
 .chap.shut{background:#3d4a46}.chap.shut .who{position:relative}.chap.shut .who>svg:first-child{filter:brightness(.62)}.chap.shut .who .lock{position:absolute;left:50%;top:52%;width:58px;height:68px;transform:translate(-50%,-50%)}.chap.shut h2 .lock{margin-left:10px}
 .title p.week{display:flex;width:fit-content;gap:10px;align-items:center;background:var(--ink);color:#fff;border-radius:8px;padding:8px 14px;font-size:16px;font-weight:700}
+/* 自動登出 */
+#idle{position:fixed;left:50%;top:14px;transform:translateX(-50%);width:max-content;max-width:92vw;background:var(--red);color:#fff;border-radius:8px;padding:12px 18px;font-weight:700;pointer-events:none;z-index:10;box-shadow:0 4px 0 rgba(19,33,31,.25)}#idle:empty{display:none}
+.gate .note{color:var(--ink);font-weight:700;font-size:16px;margin:0}
+.fb #sync{font-size:15px}.fb #sync:empty{display:none}

@@ -26,23 +26,24 @@ const open = i => !shut(LEVELS[i]) && (i === 0 || done(LEVELS[i - 1].id));
 const stars = () => LEVELS.reduce((n, l) => n + (S.lv[l.id] ? S.lv[l.id].s : 0), 0);
 const rank = n => RANK.filter(r => n >= r[0]).pop();
 
-/* ---------- 紀錄碼 ---------- */
+/* ---------- 存進試算表的進度格式，Code.gs 用同一種 ---------- */
 const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(36); };
 const enc = o => { const j = JSON.stringify([2, C.id, o.id, o.day, Object.entries(o.lv).filter(([k, v]) => Object.hasOwn(byId, k) && (v.a || v.s || v.t || v.h)).map(([k, v]) => [k, v.a, v.h, v.t, v.s, v.u, v.p, v.m])]);
   const b = btoa(String.fromCharCode(...new TextEncoder().encode(j))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, ''); return 'C2.' + b + '.' + hash(b); };
 const dec = c => {
   try {
-    const [v, b, h] = c.split('.'); if (!/^C[12]$/.test(v) || hash(b) !== h) return null;
-    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0)))); if (v === 'C1') j.splice(1, 0, 'c-basic');
+    const [v, b, h] = c.split('.'); if (v !== 'C2' || hash(b) !== h) return null;
+    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0))));
     const num = x => Number.isFinite(+x) ? +x : 0, o = { course: String(j[1]).slice(0, 30), id: String(j[2]).slice(0, 12), day: String(j[3]).slice(0, 10), lv: {} };
-    if (o.course !== C.id) return { other: o.course };
+    if (o.course !== C.id) return null;
     j[4].forEach(r => { if (Object.hasOwn(byId, r[0])) { const m = {}; Object.entries(r[7] || {}).forEach(([k, n]) => { if (Object.hasOwn(TAGS, k)) m[k] = num(n); }); o.lv[r[0]] = { a: num(r[1]), h: num(r[2]), t: num(r[3]), s: Math.min(3, Math.max(0, num(r[4]) | 0)), u: num(r[5]), p: num(r[6]), m }; } });
     return o;
   } catch (_) { return null; }
 };
 const copy = async (t, ta) => { try { await navigator.clipboard.writeText(t); say('已複製'); } catch (_) { if (ta) { ta.focus(); ta.select(); } say('請按 Ctrl+C 複製'); } };
 
-/* ---------- 自動交成績 ---------- */
+/* ---------- 自動儲存 ----------
+   每過一關立刻存，回地圖、離開網頁和每玩 3 分鐘也會存。連不上時先留在這台電腦，之後自動補存 */
 const URLS = CONFIG.submitUrl || '', online = () => /^https:\/\/script\.google\.com\/|^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(URLS);
 const dirty = () => online() && S.id && (hash(enc(S)) !== S.sent || (S.nameNew && !oldBack));
 /* 學生自己取的名字，存在老師的試算表，換電腦也看得到。nameNew 代表還沒送到 */
@@ -52,23 +53,24 @@ const gotName = (r, sent) => { if (typeof r.name !== 'string') { if (sent) oldBa
 let planAt = 0;
 const gotPlan = r => { S.plan = Array.isArray(r.plan) ? r.plan : false; S.now = String(r.now || ''); planAt = Date.now(); };
 /* 進度或名字變了，而且正停在地圖上，就重畫 */
-const view = () => S.name + LEVELS.map(shut).join(), redraw = was => { if (was !== view() && $('#ask2') && $('#ask2').hidden) map(); };
+const view = () => S.name + LEVELS.map(shut).join(), redraw = was => { if (was !== view() && $('#out')) map(); };
 async function checkPlan() {
   if (!online() || sandbox || !S.id || S.err === 'unknown' || Date.now() - planAt < 3e5) return; planAt = Date.now(); const who = S.id, cid = C.id;
   try { const r = await post({ v: 1, course: cid, id: who, code: '' }); if (!r.ok || S.id !== who || C.id !== cid) return; const was = view(); gotPlan(r); gotName(r); save(); redraw(was); } catch (_) {}
 }
 const better = (a, b) => !a ? b : !b ? a : a.s !== b.s ? (a.s > b.s ? a : b) : a.t >= b.t ? a : b;
-let busy = false, fails = 0, timer = 0;
+let busy = false, again = false, fails = 0, timer = 0;
 const post = async body => { const c = new AbortController(), k = setTimeout(() => c.abort(), 20000); try { return await (await fetch(URLS, { method: 'POST', body: JSON.stringify(body), signal: c.signal })).json(); } finally { clearTimeout(k); } };
 async function sync() {
-  if (busy || sandbox || !dirty()) return showSync();
-  busy = true; showSync(); const who = S.id, cid = C.id, code = enc(S), h = hash(code), name = S.nameNew ? S.name : undefined; let was = '';
+  if (busy) { again = true; return showSync(); }
+  if (sandbox || !dirty()) return showSync();
+  busy = true; again = false; const bad = fails; showSync(); const who = S.id, cid = C.id, code = enc(S), h = hash(code), name = S.nameNew ? S.name : undefined; let was = '';
   try { const r = await post({ v: 1, course: cid, id: who, code, name }); if (S.id === who && C.id === cid) { if (r.ok) { was = view(); gotName(r, name); gotPlan(r); S.sent = h; S.sentAt = new Date().toTimeString().slice(0, 5); S.err = ''; fails = 0; } else { S.err = r.error || 'bad'; fails++; } save(); } }
   catch (_) { fails++; }
-  busy = false; showSync(); if (was) redraw(was); if (dirty() && S.err !== 'unknown') soon(Math.min(300, 15 * 2 ** Math.min(fails, 4)));
+  busy = false; showSync(); if (was) redraw(was); if (S.err === 'unknown') return; if (fails > bad) soon(Math.min(300, 15 * 2 ** Math.min(fails, 4))); else if (again) sync();
 }
 const soon = sec => { if (!online() || sandbox) return; clearTimeout(timer); timer = setTimeout(sync, sec * 1000 * (.8 + Math.random() * .4)); };
-const syncText = () => !online() || !S.id ? '' : S.err === 'unknown' ? '這個代碼不在老師的名單裡，成績沒有送出' : busy ? '正在送出成績…' : dirty() ? '有進度還沒送出，會自動重試' : S.sentAt ? '成績已送出（' + S.sentAt + '）' : '';
+const syncText = () => sandbox || !S.id ? '' : !online() ? '已自動存在這台電腦' : S.err === 'unknown' ? '這個代碼不在老師的名單裡，成績沒有存到老師那裡' : fails && dirty() ? '現在連不上，先存在這台電腦，連上後會自動補存' : busy || dirty() ? '儲存中…' : S.sentAt ? '已自動儲存（' + S.sentAt + '）' : '';
 const showSync = () => { const e = $('#sync'); if (e) e.textContent = syncText(); };
 /* 進門時向老師的試算表核對代碼，並取回在其他電腦上的進度 */
 async function enter(id) {
@@ -121,18 +123,16 @@ const vis = s => s.replace(/ /g, '·').replace(/\t/g, '→   ');
 const norm = JUDGE.norm, cut = s => s.length > 1500 ? s.slice(0, 1500) + '\n…（輸出太長，後面省略）' : s;
 
 /* ---------- 畫面：入口與地圖 ---------- */
-function start() {
+function start(note) {
   R = null;
   app.innerHTML = `<div class="hero tall">${land}<div class="title"><div class="wrap"><h1>${esc(C.title)}</h1><p>${esc(C.intro || '')}</p>
-  <form class="gate" id="gate"><label for="sid">你的代碼</label><input id="sid" maxlength="12" autocomplete="off" placeholder="老師發的代碼">
+  <form class="gate" id="gate">${note ? `<p class="note" role="status">${esc(note)}</p>` : ''}<label for="sid">你的代碼</label><input id="sid" maxlength="12" autocomplete="off" placeholder="老師發的代碼">
   <small>${online() ? '輸入代碼就會接續你的進度，換電腦也可以。成績會自動交給老師：每關的嘗試次數、花費時間、答錯的觀念、貼上的字數。請不要輸入姓名。' : '請用老師發的代碼，不要輸入姓名或學號。進度存在這台電腦的瀏覽器裡。'}</small><button class="go" id="in">踏進${esc(CHAPTERS[0].name)}</button>
-  <details><summary>我有紀錄碼，要接續進度</summary><textarea id="code" rows="3" aria-label="紀錄碼" placeholder="貼上 C1. 開頭的紀錄碼"></textarea><button type="button" class="alt" id="restore" style="margin-top:8px">接續進度</button></details>
   <button type="button" class="alt" id="toT">我是老師</button></form></div></div></div>`;
   $('#gate').onsubmit = async e => { e.preventDefault(); const v = $('#sid').value.trim().toUpperCase(), b = $('#in'); if (!/^[A-Z0-9_-]{1,12}$/.test(v)) return say('代碼只能用英文字母和數字'); S = blank();
     if (online()) { b.disabled = true; b.textContent = '確認代碼中…'; let er; try { er = await enter(v); } catch (_) { er = 'net'; }
       if (er === 'unknown') { b.disabled = false; b.textContent = '再試一次'; return say('老師的名單裡沒有這個代碼，檢查有沒有打錯'); } if (er) setTimeout(() => say('現在連不上成績系統，可以先玩，稍後會自動補送'), 50); }
-    S.id = asked = v; save(); map(); };
-  $('#restore').onclick = () => { const o = dec($('#code').value.trim()); if (o && o.other) return say('這是另一門課的紀錄碼'); if (!o) return say('紀錄碼不完整，請重新複製一次'); S = Object.assign(blank(), o); save(); map(); say('已接續 ' + S.id + ' 的進度'); };
+    S.id = asked = v; unstash(); save(); map(); };
   $('#toT').onclick = () => { location.hash = 'teacher'; };
 }
 const padlock = '<svg class="lock" viewBox="0 0 24 28" aria-hidden="true"><path d="M6 13V8a6 6 0 0 1 12 0v5" fill="none" stroke="#f0cf96" stroke-width="3.4"/><rect x="2" y="12" width="20" height="15" rx="3" fill="#f0cf96"/><path d="M12 17v5" stroke="#13211f" stroke-width="3.4" stroke-linecap="round"/></svg>';
@@ -161,14 +161,12 @@ function map() {
     return `<section class="chap c${look(c)} ${all ? 'shut' : ''} on-dark"><div class="wrap"><div class="who">${golem(look(c), awake)}${all ? padlock : ''}</div><div><h2>${esc(c.name)}${all ? padlock : ''}</h2><p class="sub">${esc(c.topic || '')}${c.slides ? '（配合 ' + esc(c.slides) + '）' : ''}。${all ? `這一章${md(shut(ls[0]))}開放。` : esc(c.golem || '石偶') + (awake ? '已經甦醒。' : '還在沉睡。')}</p>
     <ul class="stones">${ls.map(l => { const i = LEVELS.indexOf(l), o = open(i), q = S.lv[l.id], k = shut(l); return `<li><button class="stone ${k ? 'shut' : i === next ? 'next' : ''} ${l.boss ? 'boss' : ''}" data-l="${esc(l.id)}" ${o ? '' : 'disabled'}><span><b>${esc(l.title)}</b><br><small>${esc(l.id)}　${k ? md(k).trim() + (k === 'later' ? '' : ' ') + '開放' : (l.boss ? '首領' : TYPE[l.type]) + (o ? '' : '，未解鎖')}</small></span><span class="end">${seals(q ? q.s : 0)}${k ? padlock : ''}</span></button></li>`; }).join('')}</ul></div></div></section>`; }).join('')}
   ${C.next ? `<section class="chap fog"><div class="wrap" style="display:block"><h2>${esc(C.next.name)}</h2><p>${esc(C.next.text)}</p></div></section>` : ''}
-  <footer class="foot on-dark"><div class="wrap"><h2>帶走進度</h2><p id="sync" style="font-weight:700">${syncText()}</p><p>${online() ? '成績會自動送出。換電腦時，在入口輸入同一個代碼就能接著玩。紀錄碼是備份，連不上時才需要交給老師。' : '下課前複製紀錄碼交給老師。回家後在入口貼上同一段碼，就能接著玩。'}</p><textarea id="mycode" readonly aria-label="我的紀錄碼">${enc(S)}</textarea>
-  <div class="row"><button class="go" id="cp">複製紀錄碼</button><button class="alt" id="rename">改名字</button><button class="alt" id="out">換人使用這台電腦</button><button class="alt" id="toT">教師後台</button></div><p id="ask2" hidden>換人會清除這台電腦上的進度。先確認成績已經送出，或紀錄碼已經複製。<br><button class="go" id="yes" style="margin-top:8px">清除並換人</button></p></div></footer>`;
+  <footer class="foot on-dark"><div class="wrap"><h2>自動儲存</h2><p id="sync" style="font-weight:700">${syncText()}</p><p>${online() ? '每完成一關就會自動儲存。換電腦時，輸入同一個代碼就能接著玩。' : '每完成一關就會自動存在這台電腦的瀏覽器裡。'}</p>
+  <div class="row"><button class="alt" id="rename">改名字</button><button class="alt" id="out">登出</button><button class="alt" id="toT">教師後台</button></div></div></footer>`;
   if (dirty()) soon(1); checkPlan();
   $$('.stone').forEach(b => b.onclick = () => play(b.dataset.l));
-  $('#cp').onclick = () => copy($('#mycode').value, $('#mycode'));
   $('#rename').onclick = () => namePage(true);
-  $('#out').onclick = () => { $('#ask2').hidden = false; };
-  $('#yes').onclick = () => { S = blank(); try { localStorage.removeItem(KEY); } catch (_) {} scrollTo(0, 0); start(); };
+  $('#out').onclick = () => { const kept = seatOut(); scrollTo(0, 0); start('已登出。' + kept); };
   $('#toT').onclick = () => { location.hash = 'teacher'; };
 }
 
@@ -203,12 +201,12 @@ function solved(L, note) {
   if (R.solved) return; R.solved = true; R.a++;
   const q = rec(L.id), easy = ['write', 'bug'].includes(L.type) ? [2, 6] : [1, 3];
   let s = R.a <= easy[0] && !R.h ? 3 : R.a <= easy[1] && R.h <= 1 ? 2 : 1; if (R.quizMiss) s = Math.min(s, 2);
-  if (counted()) q.a++; q.s = Math.max(q.s, s); R.s = s; R.note = note || ''; delete S.draft[L.id]; save(); soon(3); win(L);
+  if (counted()) q.a++; q.s = Math.max(q.s, s); R.s = s; R.note = note || ''; delete S.draft[L.id]; save(); win(L); sync();
 }
 function win(L, quiet) {
   const i = LEVELS.indexOf(L), last = i === LEVELS.length - 1 || (!!sandbox && !peeking()), tail = (!sandbox || peeking()) && (last || LEVELS[i + 1].ch !== L.ch) ? (chOf(L).end || []).concat(last ? EPILOGUE : []) : [], wait = last ? '' : shut(LEVELS[i + 1]);
   $('.tale svg').outerHTML = golem(look(chOf(L)), true);
-  fb(`<h3>${L.boss ? esc(chOf(L).golem || '石偶') + '醒了' : '銘文生效了'}</h3><p>${R.note ? esc(R.note) + '　' : ''}得到 ${R.s} 枚印。${R.s < 3 ? '想拿滿可以重玩，不看提示、少試幾次。' : ''}</p>${tail.map(p => `<p style="font-family:var(--kai);font-size:19px">${esc(p)}</p>`).join('')}${wait ? `<p>目前開放的關卡都到這裡了，下一關${md(wait)}開放。</p>` : ''}<div class="row"><button class="go" id="next">${last || wait ? backTo() : '下一塊石碑'}</button><button class="alt" id="again">重玩</button></div>`, 'ok on-dark');
+  fb(`<h3>${L.boss ? esc(chOf(L).golem || '石偶') + '醒了' : '銘文生效了'}</h3><p>${R.note ? esc(R.note) + '　' : ''}得到 ${R.s} 枚印。${R.s < 3 ? '想拿滿可以重玩，不看提示、少試幾次。' : ''}</p>${tail.map(p => `<p style="font-family:var(--kai);font-size:19px">${esc(p)}</p>`).join('')}${wait ? `<p>目前開放的關卡都到這裡了，下一關${md(wait)}開放。</p>` : ''}<p id="sync">${syncText()}</p><div class="row"><button class="go" id="next">${last || wait ? backTo() : '下一塊石碑'}</button><button class="alt" id="again">重玩</button></div>`, 'ok on-dark');
   $('#next').onclick = () => { if (last || wait) leave(); else play(LEVELS[i + 1].id); scrollTo(0, 0); }; $('#again').onclick = () => play(L.id);
   if (['predict', 'type', 'trace'].includes(L.type)) stepper(L.code, CVM.run(L.code, opts(L, L.stdin)));
   if (!quiet) $('#fb').scrollIntoView({ block: 'nearest' });
@@ -378,20 +376,12 @@ const ACT = {
   }
 };
 
-/* ---------- 教師後台 ---------- */
-let tText = '', demo = false;
-const demoCodes = () => { let s = 42; const rnd = () => (s = Math.imul(s, 1103515245) + 12345 >>> 0) / 4294967296;
-  return Array.from({ length: 8 }, (_, k) => { const n = Math.max(1, Math.round(LEVELS.length * [1, .88, .68, .68, .52, .36, .32, .24][k])), lv = {};
-    LEVELS.slice(0, n).forEach((l, i) => { const stuck = i === n - 1 && k > 3, a = stuck ? 5 + (k & 3) : 1 + Math.floor(rnd() * 3), tags = [].concat((l.choices || []).map(c => c.tag), (l.fake || []).map(c => c.tag), (l.wrong || []).map(c => c[1]), l.missTag, (l.vars || []).flatMap(v => Object.values(v.w || {}).map(x => x[0])), (l.must || []).map(x => x[2])).filter(Boolean), m = {};
-      for (let q = 0; q < a - (stuck ? 0 : 1); q++) { const t = tags[Math.floor(rnd() * rnd() * tags.length)] || 'output'; m[t] = (m[t] || 0) + 1; }
-      const w = l.type === 'write', cheat = k === 2 && w; lv[l.id] = { a: cheat ? 1 : a, h: Math.floor(rnd() * 2), t: 60 + Math.floor(rnd() * 240), s: stuck ? 0 : a === 1 ? 3 : a === 2 ? 2 : 1, u: w && !stuck ? (cheat ? 0 : 1) : -1, p: cheat ? 180 + i : 0, m }; });
-    return enc({ id: 'DEMO' + (k + 1), day: today(), lv }); }).join('\n'); };
 /* ---------- 教師登入 ----------
    帳號密碼由 Google 後台核對，這裡只保管臨時鑰匙，關掉分頁就沒了。
    全班成績和標準答案都要拿鑰匙向後台要，網頁裡沒有。 */
 const TKEY = 'stele-teacher'; let AUTH = null, ROWS = null, WEEK = null, cls = '', SOLS = null, lvSel = '';
 const token = () => { try { return sessionStorage.getItem(TKEY) || ''; } catch (_) { return ''; } }, isSuper = () => !!AUTH && AUTH.role === 'super';
-const forget = () => { AUTH = null; ROWS = null; WEEK = null; SOLS = null; cls = ''; tText = ''; demo = false; try { sessionStorage.removeItem(TKEY); } catch (_) {} };
+const forget = () => { AUTH = null; ROWS = null; WEEK = null; SOLS = null; cls = ''; try { sessionStorage.removeItem(TKEY); } catch (_) {} };
 const signOut = () => { const t = token(); forget(); if (t) post({ v: 1, act: 'logout', t }).catch(() => {}); if (location.hash === '#teacher') loginPage(); else location.hash = 'teacher'; say('已登出'); };
 const roleName = () => isSuper() ? '超級帳號' : '教師帳號';
 /* 帶著鑰匙問後台。鑰匙過期就回登入畫面，連不上回傳 null */
@@ -440,26 +430,24 @@ function teacher() {
   app.innerHTML = `<div class="teach"><header class="top c2 on-dark"><div class="wrap"><button id="back">回遊戲</button><h1>教師後台<small>${esc(C.title)}：看出誰卡在哪個觀念</small></h1><button id="tout">登出</button></div></header><div class="wrap">
   <section><p>目前登入：<b>${esc(AUTH.u)}</b>（${roleName()}）</p>${isSuper() ? '<div class="row"><button id="tlv">看每一關的內容</button><button class="alt" id="ted">關卡編輯器</button></div>' : ''}
   <div class="row"><button class="go" id="trf">更新成績</button><span id="tcs"></span><span id="tst" role="status"></span></div><div id="twk">${weekText()}</div>
-  <details><summary>自己貼上紀錄碼</summary><label for="tc">學生沒有連上網時，可以請他複製紀錄碼給你，再一次全部貼在這裡。</label><textarea id="tc" placeholder="C2.…">${esc(ROWS ? '' : tText)}</textarea><div class="row"><button id="tgo">分析</button><button class="alt" id="tdemo">載入示範資料</button></div></details>
   ${COURSES.length > 1 ? `<div class="row"><b>切換課程</b>${COURSES.map(c => `<button class="alt" data-c="${esc(c.id)}" ${c.id === C.id ? 'disabled' : ''}>${esc(c.title)}</button>`).join('')}</div>` : ''}</section><div id="tr"></div></div></div>`;
   $('#back').onclick = () => { location.hash = 'map'; }; $('#tout').onclick = signOut; if (isSuper()) { $('#tlv').onclick = () => { location.hash = 'levels'; }; $('#ted').onclick = () => { location.hash = 'editor'; }; }
-  $$('[data-c]').forEach(b => b.onclick = async () => { save(); if (await useCourse(b.dataset.c)) { tText = ''; ROWS = null; WEEK = null; SOLS = null; cls = ''; lvSel = ''; load(); teacher(); } else say('找不到這門課的檔案'); });
-  $('#trf').onclick = pull; $('#tgo').onclick = () => { tText = $('#tc').value; ROWS = null; demo = /DEMO/.test(tText); $('#tcs').innerHTML = $('#tst').textContent = ''; analyse(); };
-  $('#tdemo').onclick = () => { tText = $('#tc').value = demoCodes(); ROWS = null; demo = true; $('#tcs').innerHTML = $('#tst').textContent = ''; analyse(); };
-  if (ROWS) classView(); else if (tText) analyse(); else pull();
+  $$('[data-c]').forEach(b => b.onclick = async () => { save(); if (await useCourse(b.dataset.c)) { ROWS = null; WEEK = null; SOLS = null; cls = ''; lvSel = ''; load(); teacher(); } else say('找不到這門課的檔案'); });
+  $('#trf').onclick = pull;
+  if (ROWS) classView(); else pull();
 }
 async function pull() {
   const st = $('#tst'), cid = C.id; $('#trf').disabled = true; st.textContent = '讀取全班成績中…'; const r = await staff('class');
   if (!st.isConnected || (r && r.gone) || C.id !== cid) return; $('#trf').disabled = false;
   if (!r || !r.ok) { st.textContent = '讀取失敗，請再按一次「更新成績」。'; return; }
-  ROWS = r.rows; WEEK = { plan: r.plan, now: r.now, bad: r.bad }; $('#twk').innerHTML = weekText(); demo = false; $('#tc').value = ''; classView();
+  ROWS = r.rows; WEEK = { plan: r.plan, now: r.now, bad: r.bad }; $('#twk').innerHTML = weekText(); classView();
 }
 function classView() {
   const all = [...new Set(ROWS.map(r => r[1]))].sort(); if (!all.includes(cls)) cls = ''; const rs = cls ? ROWS.filter(r => r[1] === cls) : ROWS, last = rs.map(r => r[3]).sort().pop();
   $('#tcs').innerHTML = all.length > 1 ? `<select id="tcl" aria-label="班級"><option value="">全部班級</option>${all.map(x => `<option ${x === cls ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : '';
   if ($('#tcl')) $('#tcl').onchange = e => { cls = e.target.value; classView(); };
-  $('#tst').textContent = rs.length ? `${rs.length} 位學生有紀錄，最後一筆在 ${last}` : ''; tText = rs.map(r => r[2]).join('\n');
-  if (rs.length) analyse(); else $('#tr').innerHTML = '<section><p>還沒有學生交成績。</p></section>';
+  $('#tst').textContent = rs.length ? `${rs.length} 位學生有紀錄，最後一筆在 ${last}` : '';
+  if (rs.length) analyse(rs.map(r => r[2])); else $('#tr').innerHTML = '<section><p>還沒有學生交成績。</p></section>';
 }
 
 /* ---------- 超級帳號：每一關的內容 ---------- */
@@ -497,19 +485,19 @@ function showLevel(id, up) {
   if (up) { $('nav .on').scrollIntoView({ block: 'nearest' }); $('#lv').focus({ preventScroll: true }); scrollTo(0, 0); }
 }
 const nickOf = id => { const r = (ROWS || []).find(x => x[0] === id); return r && r[4] ? `　${esc(r[4])}` : ''; };
-function analyse() {
-  const raw = tText.match(/C[12]\.[\w-]+\.[a-z0-9]+/g) || [], by = {}; let other = 0, bad = (tText.match(/C[12]\./g) || []).length - raw.length;
+function analyse(codes) {
+  const by = {}; let bad = 0;
   const time = o => Object.values(o.lv).reduce((n, v) => n + v.t, 0);
-  raw.forEach(c => { const o = dec(c); if (!o) { bad++; return; } if (o.other) { other++; return; } if (!by['_' + o.id] || time(o) >= time(by['_' + o.id])) by['_' + o.id] = o; });
+  codes.forEach(c => { const o = dec(c); if (o) by['_' + o.id] = o; else bad++; }); const lost = bad ? `<p style="color:var(--red);font-weight:700">有 ${bad} 位學生的資料讀不出來，已略過。</p>` : '';
   const st = Object.values(by).sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true })), box = $('#tr');
-  if (!st.length) { box.innerHTML = `<section><p>${other ? '這些紀錄碼屬於另一門課，請先切換課程。' : tText.trim() ? '沒有讀到完整的紀錄碼。請學生用「複製紀錄碼」重新複製。' : '先貼上紀錄碼。'}</p></section>`; return; }
+  if (!st.length) { box.innerHTML = `<section>${lost}</section>`; return; }
   const ok = (o, l) => o.lv[l.id] && o.lv[l.id].s, prog = o => LEVELS.filter(l => ok(o, l)).length, sorted = st.map(prog).sort((a, b) => a - b), med = sorted.length % 2 ? sorted[sorted.length >> 1] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
   const tag = {}; st.forEach(o => { const seen = new Set(); Object.values(o.lv).forEach(v => Object.keys(v.m).forEach(k => seen.add(k))); seen.forEach(k => { tag[k] = (tag[k] || 0) + 1; }); });
   const top = Object.entries(tag).filter(x => x[0] !== 'other').sort((a, b) => b[1] - a[1]).slice(0, 8);
   const care = []; st.forEach(o => LEVELS.forEach(l => { const v = o.lv[l.id]; if (!v) return; if (!v.s && v.a >= 5) care.push([o.id, `卡在 ${l.id} ${l.title}，試了 ${v.a} 次`]); if (l.type === 'write' && v.s && v.p >= 40 && v.u === 0) care.push([o.id, `${l.id} 有貼上 ${v.p} 字，且答不出自己程式的問題。建議請他口頭說明`]); }));
-  box.innerHTML = `<section>${demo ? '<p><b>以下是示範資料，不是真實學生。</b></p>' : ''}${bad > 0 ? `<p style="color:var(--red);font-weight:700">有 ${bad} 段紀錄碼不完整，已略過。</p>` : ''}${other ? `<p style="font-weight:700">有 ${other} 段屬於其他課程，已略過。</p>` : ''}<div class="key3"><p><b>${st.length}</b>位學生</p><p><b>${med}</b>關，全班通關數的中位數（共 ${LEVELS.length} 關）</p><p><b>${st.filter(o => ok(o, LEVELS[LEVELS.length - 1])).length}</b>位全部通關</p></div></section>
+  box.innerHTML = `<section>${lost}<div class="key3"><p><b>${st.length}</b>位學生</p><p><b>${med}</b>關，全班通關數的中位數（共 ${LEVELS.length} 關）</p><p><b>${st.filter(o => ok(o, LEVELS[LEVELS.length - 1])).length}</b>位全部通關</p></div></section>
   <section><h2>下節課可以先補的觀念</h2><div class="bars">${top.map(([k, n]) => `<div>${esc(TAGS[k])}<span style="width:${n / st.length * 100}%"></span>${n} 人</div>`).join('') || '<p>還沒有答錯的紀錄。</p>'}</div></section>
-  <section><h2>需要關心的學生</h2>${care.length ? `<ul class="care">${care.map(c => `<li><b>${esc(c[0])}${nickOf(c[0])}</b>　${esc(c[1])}</li>`).join('')}</ul>` : '<p>目前沒有。</p>'}<p style="font-size:14px;color:var(--mut)">貼上紀錄只是提醒，不是作弊的證據。</p></section>
+  <section><h2>需要關心的學生</h2>${care.length ? `<ul class="care">${care.map(c => `<li><b>${esc(c[0])}${nickOf(c[0])}</b>　${esc(c[1])}</li>`).join('')}</ul>` : '<p>目前沒有。</p>'}<p style="font-size:14px;color:var(--mut)">大量貼上程式只是提醒，不是作弊的證據。</p></section>
   <section><h2>每人每關</h2><p>格子裡是嘗試次數。顏色越深代表拿到越多印，紅色是試過但還沒通過。</p><div class="scroll" tabindex="0" role="region" aria-label="每人每關"><table><thead><tr><th scope="col">代碼</th><th scope="col">分鐘</th>${LEVELS.map(l => `<th scope="col" title="${esc(l.title)}">${l.id}</th>`).join('')}</tr></thead><tbody>${st.map(o => `<tr><th scope="row">${esc(o.id)}${nickOf(o.id)}</th><td>${Math.round(time(o) / 60)}</td>${LEVELS.map(l => { const v = o.lv[l.id]; return `<td>${v && v.a ? `<i class="${v.s ? 's' + v.s : 'x'}" title="${esc(l.title)}">${v.a}</i>` : '<i></i>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><div class="row"><button class="alt" id="tsv">複製成表格（可貼進試算表）</button></div></section>`;
   $('#tsv').onclick = () => { const rows = [['代碼', '開始日期', '關卡', '嘗試', '提示', '秒數', '印', '說得出自己的程式', '貼上字數', '迷思']]; st.forEach(o => LEVELS.forEach(l => { const v = o.lv[l.id]; if (v) rows.push([o.id, o.day, "'" + l.id, v.a, v.h, v.t, v.s, v.u < 0 ? '' : v.u, v.p, Object.entries(v.m).map(([k, n]) => TAGS[k] + '×' + n).join('；')]); })); copy(rows.map(r => r.map(c => String(c).replace(/^[=+@-]/, "'$&").replace(/[\t\n]/g, ' ')).join('\t')).join('\n')); };
 }
@@ -525,15 +513,52 @@ window.GAME = { app, esc, say, copy, codeView, course: () => C, loaded, setCours
 setInterval(() => { if (R && !R.solved && !document.hidden && !R.was && !sandbox) { const q = rec(R.id); q.t++; if (q.t % 10 === 0) save(); if (q.t % 180 === 0) soon(5); } }, 1000);
 addEventListener('pagehide', () => { save(); if (!sandbox && dirty() && navigator.sendBeacon) navigator.sendBeacon(URLS, JSON.stringify({ v: 1, course: C.id, id: S.id, code: enc(S), name: S.nameNew ? S.name : undefined })); });
 addEventListener('online', () => soon(2));
+/* ---------- 20 分鐘沒有動作就自動登出 ----------
+   老師和學生都適用。同一台電腦開好幾個分頁時，有一個在用就算有動作 */
+const LIMIT = 20 * 60e3, AKEY = 'stele-active', bar = document.createElement('div'); let acted = Date.now(), wrote = 0, pinged = Date.now(), spot = '';
+bar.id = 'idle'; bar.setAttribute('role', 'alert'); document.body.append(bar);
+const seenAt = () => { try { return +localStorage.getItem(AKEY) || 0; } catch (_) { return 0; } }, idle = () => Date.now() - Math.max(acted, seenAt()), signedIn = () => !!(S.id || AUTH || token());
+const mark = () => { acted = Date.now(); if (bar.textContent) bar.textContent = ''; if (acted - wrote > 5000) { wrote = acted; try { localStorage.setItem(AKEY, acted); } catch (_) {} } };
+const act = e => {
+  if (e.type === 'pointermove') { const p = e.screenX + ',' + e.screenY; if (p === spot) return; spot = p; }      // 滑鼠沒動，只是畫面變了，不算
+  if (signedIn() && idle() >= LIMIT) idleOut(); else mark();
+};
+['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'input'].forEach(n => addEventListener(n, act, { passive: true, capture: true }));
+function tick() {
+  if (!signedIn()) return; const t = idle(); if (t >= LIMIT) return idleOut();
+  const s = LIMIT - t <= 60e3 ? '太久沒有動作，1 分鐘內會自動登出。動一下滑鼠或點一下畫面，就能繼續。' : ''; if (bar.textContent !== s) bar.textContent = s;
+  if (AUTH && acted > pinged && Date.now() - pinged > 5 * 60e3) { pinged = Date.now(); post({ v: 1, act: 'me', t: token() }).then(r => { if (r.error === 'login' && AUTH) idleOut('登入已經過期，請再登入一次。'); }).catch(() => {}); }
+}
+setInterval(tick, 5000); document.addEventListener('visibilitychange', tick); addEventListener('focus', tick);
+/* 沒送出的成績和寫到一半的程式，先留在這台電腦，輸入同一個代碼就會接回來 */
+const seat = id => KEY + '@' + id;
+function seatOut() {
+  const late = dirty(), kept = late && (fails || !navigator.onLine) ? '還沒送出的進度留在這台電腦，下次在這裡輸入同一個代碼，就會補送。' : '進度有存好，輸入代碼就能接著玩。'; if (late || !online() || Object.keys(S.draft).length) try { localStorage.setItem(seat(S.id), JSON.stringify(S)); } catch (_) {}
+  if (late) post({ v: 1, course: C.id, id: S.id, code: enc(S), name: S.nameNew ? S.name : undefined }).catch(() => {});
+  clearTimeout(timer); fails = 0; S = blank(); try { localStorage.removeItem(KEY); } catch (_) {} return kept;
+}
+function unstash() {
+  let x = null; try { x = JSON.parse(localStorage.getItem(seat(S.id))); localStorage.removeItem(seat(S.id)); } catch (_) {} if (!x || x.id !== S.id || !x.lv) return;
+  Object.keys(x.lv).forEach(k => { S.lv[k] = better(S.lv[k], x.lv[k]); }); S.draft = x.draft || {}; if (x.day < S.day) S.day = x.day;
+  if (x.nameNew || S.plan === null) { S.name = x.name; S.nameNew = x.nameNew; } if (S.plan === null) { S.plan = x.plan; S.now = x.now; }
+}
+function idleOut(why) {
+  if (sandbox) { setCourse(sandbox.C); S = sandbox.S; sandbox = null; } else if (location.hash === '#editor') EDITOR.save();
+  const t = token(), kept = S.id && !why ? seatOut() : ''; forget(); if (t) post({ v: 1, act: 'logout', t }).catch(() => {});
+  mark(); R = null; const note = why || '20 分鐘沒有動作，已經自動登出。';
+  if (/^#(teacher|levels|editor)$/.test(location.hash)) loginPage(note); else if (S.id) map(); else start(note + kept); scrollTo(0, 0);
+}
+
 const route = () => { if (sandbox) { setCourse(sandbox.C); S = sandbox.S; sandbox = null; } R = null; if (location.hash === '#teacher') gate(teacher); else if (location.hash === '#levels') gate(levelsPage, 1); else if (location.hash === '#editor') gate(EDITOR.show, 1); else if (S.id) map(); else start(); scrollTo(0, 0); };
 addEventListener('hashchange', route);
 const boot = async d => {
   const want = new URLSearchParams(location.search).get('course') || (d && d.cid) || COURSES[0].id;
   if (!await useCourse(want) && !await useCourse(COURSES[0].id)) { app.innerHTML = '<p class="boot">課程檔讀取失敗。請確認 courses.js 裡的課程代號，和 course-代號.js 的檔名一致，而且檔案內容沒有語法錯誤。</p>'; return; }
-  document.title = C.title; load(); if (d && d.S && d.S.id) S = d.S; if (d && d.tText) { tText = d.tText; demo = d.demo; }
+  document.title = C.title; load(); if (d && d.S && d.S.id) S = d.S;
+  if (signedIn() && seenAt() && Date.now() - seenAt() >= LIMIT) return idleOut(); mark();
   if (d && d.R && byId[d.R.id] && !/teacher|editor|levels/.test(location.hash)) play(d.R.id, d.R); else route(); if (dirty()) soon(3);
 };
 const hot = window.claude && window.claude.hot;
-if (hot && hot.snapshot) hot.snapshot(() => sandbox ? { cid: sandbox.C.id, S: sandbox.S } : { cid: C && C.id, S, R, tText, demo });
+if (hot && hot.snapshot) hot.snapshot(() => sandbox ? { cid: sandbox.C.id, S: sandbox.S } : { cid: C && C.id, S, R });
 if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
 }
