@@ -5,9 +5,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 /* 目前的課程。換課程時由 useCourse 設定 */
 let C = null, KEY = '', LEVELS = [], CHAPTERS = [], TAGS = {}, EPILOGUE = [], byId = {}, RANK = [], sandbox = null;
 const setCourse = c => { C = c; KEY = c.id === 'c-basic' ? 'c-inscriber-v1' : 'inscriber-' + c.id; LEVELS = c.levels; CHAPTERS = c.chapters; TAGS = Object.assign({}, JUDGE.TAGS, c.tags); EPILOGUE = c.epilogue || []; byId = Object.fromEntries(LEVELS.map(l => [l.id, l]));
-  const m = LEVELS.length * 3, nm = c.ranks || ['學徒', '見習刻工', '刻工', '銘文士', '銘文師', '大銘文師']; RANK = nm.map((x, i) => [Math.round(m * [0, .12, .32, .56, .8, 1][i]), x]); };
+  const m = LEVELS.length * 3, nm = c.ranks || ['學徒', '見習銘文師', '初階銘文師', '中階銘文師', '銘文師', '大銘文師']; RANK = nm.map((x, i) => [Math.round(m * [0, .12, .32, .56, .8, 1][i]), x]); };
 const chOf = l => CHAPTERS.find(c => c.id === l.ch) || CHAPTERS[0], look = c => (c && c.look) || 1;
-const blank = () => ({ id: '', name: '', plan: null, now: '', day: today(), lv: {}, draft: {}, sent: '', sentAt: '' });
+const blank = () => ({ id: '', name: '', plan: null, now: '', day: today(), lv: {}, draft: {}, src: {}, sent: '', sentAt: '' });
 function today() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 let S = blank(), R = null, quizPick = null, sayT;
 const load = () => { S = blank(); try { const x = JSON.parse(localStorage.getItem(KEY)); if (x && x.lv && x.id !== 'TEACHER') { delete x.unlock; S = Object.assign(blank(), x); } } catch (_) {} };
@@ -28,7 +28,7 @@ const rank = n => RANK.filter(r => n >= r[0]).pop();
 
 /* ---------- 存進試算表的進度格式，Code.gs 用同一種 ---------- */
 const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(36); };
-const enc = o => { const j = JSON.stringify([2, C.id, o.id, o.day, Object.entries(o.lv).filter(([k, v]) => Object.hasOwn(byId, k) && (v.a || v.s || v.t || v.h)).map(([k, v]) => [k, v.a, v.h, v.t, v.s, v.u, v.p, v.m])]);
+const enc = o => { const j = JSON.stringify([2, C.id, o.id, o.day, Object.entries(o.lv).filter(([k, v]) => Object.hasOwn(byId, k) && (v.a || v.s || v.t || v.h)).map(([k, v]) => [k, v.a, v.h, v.t, v.s, v.u, v.p, v.m].concat(v.d ? [v.n || 0, v.d] : []))]);      // 最後兩個是複習紀錄：連續答穩幾次、最後一次複習是哪一天
   const b = btoa(String.fromCharCode(...new TextEncoder().encode(j))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, ''); return 'C2.' + b + '.' + hash(b); };
 const dec = c => {
   try {
@@ -36,7 +36,7 @@ const dec = c => {
     const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0))));
     const num = x => Number.isFinite(+x) ? +x : 0, o = { course: String(j[1]).slice(0, 30), id: String(j[2]).slice(0, 12), day: String(j[3]).slice(0, 10), lv: {} };
     if (o.course !== C.id) return null;
-    j[4].forEach(r => { if (Object.hasOwn(byId, r[0])) { const m = {}; Object.entries(r[7] || {}).forEach(([k, n]) => { if (Object.hasOwn(TAGS, k)) m[k] = num(n); }); o.lv[r[0]] = { a: num(r[1]), h: num(r[2]), t: num(r[3]), s: Math.min(3, Math.max(0, num(r[4]) | 0)), u: num(r[5]), p: num(r[6]), m }; } });
+    j[4].forEach(r => { if (Object.hasOwn(byId, r[0])) { const m = {}; Object.entries(r[7] || {}).forEach(([k, n]) => { if (Object.hasOwn(TAGS, k)) m[k] = num(n); }); o.lv[r[0]] = { a: num(r[1]), h: num(r[2]), t: num(r[3]), s: Math.min(3, Math.max(0, num(r[4]) | 0)), u: num(r[5]), p: num(r[6]), m }; if (num(r[9]) > 0) Object.assign(o.lv[r[0]], { n: num(r[8]), d: num(r[9]) }); } });
     return o;
   } catch (_) { return null; }
 };
@@ -45,7 +45,18 @@ const copy = async (t, ta) => { try { await navigator.clipboard.writeText(t); sa
 /* ---------- 自動儲存 ----------
    每過一關立刻存，回地圖、離開網頁和每玩 3 分鐘也會存。連不上時先留在這台電腦，之後自動補存 */
 const URLS = CONFIG.submitUrl || '', online = () => /^https:\/\/script\.google\.com\/|^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(URLS);
-const dirty = () => online() && S.id && (hash(enc(S)) !== S.sent || (S.nameNew && !oldBack));
+const dirty = () => online() && S.id && (hash(enc(S)) !== S.sent || (S.nameNew && !oldBack) || (!noSrc && Object.keys(S.src).length > 0));
+/* 親手刻題交給師父的程式，跟著下一次存檔送給老師：過關前留最近一份，過關那份之後不再換。
+   noSrc 代表後台現在收不下（還是舊版），先留在這台電腦，下次打開網頁再試 */
+let noSrc = false;
+const keepSrc = (id, ok) => { if (counted() && online()) { S.src[id] = [ok, R.src.replace(/\r/g, '').replace(/[\x00-\x08\x0b-\x1f]/g, ' ').slice(0, 6000)]; save(); } };
+/* 一次要送出的內容。後台一次最多收 45000 字，裝不下的程式留到下一次 */
+const parcel = (code, name) => {
+  const b = { v: 1, course: C.id, id: S.id, code, name }, a = []; if (noSrc) return b;
+  for (const [k, x] of Object.entries(S.src)) { b.src = a; a.push([k, x[0], x[1]]); if (new TextEncoder().encode(JSON.stringify(b)).length > 44000) { a.pop(); if (a.length) break; delete S.src[k]; } }
+  if (!a.length) delete b.src; return b;
+};
+const gotSrc = (r, a) => { if (!a) return; if (!r.src) { noSrc = true; return; } a.forEach(([k, ok, c]) => { const x = S.src[k]; if (x && x[0] === ok && x[1] === c) delete S.src[k]; }); if (Object.keys(S.src).length) again = true; };
 /* 學生自己取的名字，存在老師的試算表，換電腦也看得到。nameNew 代表還沒送到 */
 let oldBack = false, asked = '';
 const cleanName = s => Array.from(String(s).normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').replace(/^[=+@\-\s]+/, '')).slice(0, 12).join('').trim();
@@ -58,14 +69,14 @@ async function checkPlan() {
   if (!online() || sandbox || !S.id || S.err === 'unknown' || Date.now() - planAt < 3e5) return; planAt = Date.now(); const who = S.id, cid = C.id;
   try { const r = await post({ v: 1, course: cid, id: who, code: '' }); if (!r.ok || S.id !== who || C.id !== cid) return; const was = view(); gotPlan(r); gotName(r); save(); redraw(was); } catch (_) {}
 }
-const better = (a, b) => !a ? b : !b ? a : a.s !== b.s ? (a.s > b.s ? a : b) : a.t >= b.t ? a : b;
+const better = (a, b) => { if (!a || !b) return a || b; const x = a.s !== b.s ? (a.s > b.s ? a : b) : a.t >= b.t ? a : b, day = v => (v.d || 0) * 10 + (v.n || 0), y = day(a) >= day(b) ? a : b; return y === x || !y.d ? x : Object.assign({}, x, { n: y.n, d: y.d }); };      // 複習紀錄以最近一次為準
 let busy = false, again = false, fails = 0, timer = 0;
 const post = async body => { const c = new AbortController(), k = setTimeout(() => c.abort(), 20000); try { return await (await fetch(URLS, { method: 'POST', body: JSON.stringify(body), signal: c.signal })).json(); } finally { clearTimeout(k); } };
 async function sync() {
   if (busy) { again = true; return showSync(); }
   if (sandbox || !dirty()) return showSync();
-  busy = true; again = false; const bad = fails; showSync(); const who = S.id, cid = C.id, code = enc(S), h = hash(code), name = S.nameNew ? S.name : undefined; let was = '';
-  try { const r = await post({ v: 1, course: cid, id: who, code, name }); if (S.id === who && C.id === cid) { if (r.ok) { was = view(); gotName(r, name); gotPlan(r); S.sent = h; S.sentAt = new Date().toTimeString().slice(0, 5); S.err = ''; fails = 0; } else { S.err = r.error || 'bad'; fails++; } save(); } }
+  busy = true; again = false; const bad = fails; showSync(); const who = S.id, cid = C.id, code = enc(S), h = hash(code), name = S.nameNew ? S.name : undefined, body = parcel(code, name); let was = '';
+  try { const r = await post(body); if (S.id === who && C.id === cid) { if (r.ok) { was = view(); gotName(r, name); gotPlan(r); gotSrc(r, body.src); S.sent = h; S.sentAt = new Date().toTimeString().slice(0, 5); S.err = ''; fails = 0; } else { S.err = r.error || 'bad'; fails++; } save(); } }
   catch (_) { fails++; }
   busy = false; showSync(); if (was) redraw(was); if (S.err === 'unknown') return; if (fails > bad) soon(Math.min(300, 15 * 2 ** Math.min(fails, 4))); else if (again) sync();
 }
@@ -76,7 +87,7 @@ const showSync = () => { const e = $('#sync'); if (e) e.textContent = syncText()
 async function enter(id) {
   const r = await post({ v: 1, course: C.id, id, code: '' }); if (!r.ok) return r.error || 'bad';
   gotName(r); gotPlan(r);
-  if (r.code) { const o = dec(r.code); if (o && o.id === id) { Object.keys(o.lv).forEach(k => { S.lv[k] = better(S.lv[k], o.lv[k]); }); S.day = o.day; S.sent = hash(enc(S)); S.sentAt = new Date().toTimeString().slice(0, 5); } }
+  if (r.code) { const o = dec(r.code); if (o && o.id === id) { Object.keys(o.lv).forEach(k => { S.lv[k] = better(S.lv[k], o.lv[k]); }); S.day = o.day; S.sent = hash(enc(Object.assign({}, S, { id }))); S.sentAt = new Date().toTimeString().slice(0, 5); } }
   S.err = ''; return '';
 }
 
@@ -127,7 +138,7 @@ function start(note) {
   R = null;
   app.innerHTML = `<div class="hero tall">${land}<div class="title"><div class="wrap"><h1>${esc(C.title)}</h1><p>${esc(C.intro || '')}</p>
   <form class="gate" id="gate">${note ? `<p class="note" role="status">${esc(note)}</p>` : ''}<label for="sid">你的代碼</label><input id="sid" maxlength="12" autocomplete="off" placeholder="老師發的代碼">
-  <small>${online() ? '輸入代碼就會接續你的進度，換電腦也可以。成績會自動交給老師：每關的嘗試次數、花費時間、答錯的觀念、貼上的字數。請不要輸入姓名。' : '請用老師發的代碼，不要輸入姓名或學號。進度存在這台電腦的瀏覽器裡。'}</small><button class="go" id="in">踏進${esc(CHAPTERS[0].name)}</button>
+  <small>${online() ? '輸入代碼就會接續你的進度，換電腦也可以。成績會自動交給老師：每關的嘗試次數、花費時間、答錯的觀念、貼上的字數、複習的日期，還有親手刻題交出的程式。請不要輸入姓名。' : '請用老師發的代碼，不要輸入姓名或學號。進度存在這台電腦的瀏覽器裡。'}</small><button class="go" id="in">踏進${esc(CHAPTERS[0].name)}</button>
   <button type="button" class="alt" id="toT">我是老師</button></form></div></div></div>`;
   $('#gate').onsubmit = async e => { e.preventDefault(); const v = $('#sid').value.trim().toUpperCase(), b = $('#in'); if (!/^[A-Z0-9_-]{1,12}$/.test(v)) return say('代碼只能用英文字母和數字'); S = blank();
     if (online()) { b.disabled = true; b.textContent = '確認代碼中…'; let er; try { er = await enter(v); } catch (_) { er = 'net'; }
@@ -155,8 +166,8 @@ function namePage(edit) {
 function map() {
   if (online() && asked !== S.id && (!S.name || S.plan === null)) return lookup();
   if (!S.name) return namePage();
-  R = null; const n = stars(), r = rank(n), nx = RANK.find(q => q[0] > n), next = LEVELS.findIndex((l, i) => open(i) && !done(l.id)), wk = weekly(S.plan, S.now);
-  app.innerHTML = `<div class="hero">${land}<div class="title"><div class="wrap"><h1>${esc(C.title)}</h1><div class="rank"><span class="me">${esc(S.name)}<small>代碼 ${esc(S.id)}</small></span><span>${r[1]}</span><i><b style="width:${nx ? (n - r[0]) / (nx[0] - r[0]) * 100 : 100}%"></b></i><span>${n} 枚印${nx ? `，再 ${nx[0] - n} 枚升為${nx[1]}` : ''}</span></div>${wk.all ? '' : `<p class="week">${padlock}${wk.upto ? `目前開放到 ${esc(wk.upto.id)}` : '關卡還沒開放'}${wk.date ? `，${md(wk.date).trim()} 開放${wk.upto ? '下一批' : '第一批'}` : ''}</p>`}</div></div></div>
+  R = null; drill = null; const n = stars(), r = rank(n), wrong = wrongs().length, again = roundOf().length, nx = RANK.find(q => q[0] > n), next = LEVELS.findIndex((l, i) => open(i) && !done(l.id)), wk = weekly(S.plan, S.now);
+  app.innerHTML = `<div class="hero">${land}<div class="title"><div class="wrap"><h1>${esc(C.title)}</h1><div class="rank"><span class="me">${esc(S.name)}<small>代碼 ${esc(S.id)}</small></span><span>${r[1]}</span><i><b style="width:${nx ? (n - r[0]) / (nx[0] - r[0]) * 100 : 100}%"></b></i><span>${n} 枚印${nx ? `，再 ${nx[0] - n} 枚升為${nx[1]}` : ''}</span></div>${wk.all ? '' : `<p class="week">${padlock}${wk.upto ? `目前開放到 ${esc(wk.upto.id)}` : '關卡還沒開放'}${wk.date ? `，${md(wk.date).trim()} 開放${wk.upto ? '下一批' : '第一批'}` : ''}</p>`}${wrong ? `<button id="rv">錯題複習${again ? `（${again} 關）` : ''}</button>` : ''}</div></div></div>
   ${CHAPTERS.map(c => { const ls = LEVELS.filter(l => l.ch === c.id), awake = !!ls.length && done(ls[ls.length - 1].id), all = !!ls.length && ls.every(shut);
     return `<section class="chap c${look(c)} ${all ? 'shut' : ''} on-dark"><div class="wrap"><div class="who">${golem(look(c), awake)}${all ? padlock : ''}</div><div><h2>${esc(c.name)}${all ? padlock : ''}</h2><p class="sub">${esc(c.topic || '')}${c.slides ? '（配合 ' + esc(c.slides) + '）' : ''}。${all ? `這一章${md(shut(ls[0]))}開放。` : esc(c.golem || '石偶') + (awake ? '已經甦醒。' : '還在沉睡。')}</p>
     <ul class="stones">${ls.map(l => { const i = LEVELS.indexOf(l), o = open(i), q = S.lv[l.id], k = shut(l); return `<li><button class="stone ${k ? 'shut' : i === next ? 'next' : ''} ${l.boss ? 'boss' : ''}" data-l="${esc(l.id)}" ${o ? '' : 'disabled'}><span><b>${esc(l.title)}</b><br><small>${esc(l.id)}　${k ? md(k).trim() + (k === 'later' ? '' : ' ') + '開放' : (l.boss ? '首領' : TYPE[l.type]) + (o ? '' : '，未解鎖')}</small></span><span class="end">${seals(q ? q.s : 0)}${k ? padlock : ''}</span></button></li>`; }).join('')}</ul></div></div></section>`; }).join('')}
@@ -165,11 +176,43 @@ function map() {
   <div class="row"><button class="alt" id="rename">改名字</button><button class="alt" id="out">登出</button><button class="alt" id="toT">教師後台</button></div></div></footer>`;
   if (dirty()) soon(1); checkPlan();
   $$('.stone').forEach(b => b.onclick = () => play(b.dataset.l));
+  if (wrong) $('#rv').onclick = () => { review(); scrollTo(0, 0); };
   $('#rename').onclick = () => namePage(true);
   $('#out').onclick = () => { const kept = seatOut(); scrollTo(0, 0); start('已登出。' + kept); };
   $('#toT').onclick = () => { location.hash = 'teacher'; };
 }
 
+/* ---------- 錯題複習 ----------
+   答錯過、後來有過關的關卡，可以拿來重練。只記下複習的日子，次數、時間和印都不變。
+   答得穩（拿得到 3 枚印的表現）就隔 7 天再考一次，連續兩次都穩算熟了；答得不穩，隔天再練 */
+let drill = null;      // 正在複習：{ ids, i, good }
+const dayNo = () => Math.floor(Date.parse(today()) / 864e5), dayMd = n => new Date(n * 864e5).toISOString().slice(5, 10).split('-').map(Number).join('/');
+const missed = v => Object.values(v.m).reduce((n, k) => n + k, 0), wrongs = () => LEVELS.filter(l => { const v = S.lv[l.id]; return v && v.s && missed(v) && !shut(l); });
+const nextDay = v => { const t = dayNo(), d = (v.d || 0) > t ? 0 : v.d || 0, at = d + (v.n ? 7 : 1); return v.n >= 2 ? -1 : !d || at <= t ? 0 : at; };      // 0 現在就能複習，-1 熟了，其他是下次的日子
+function roundOf() {
+  let w = 0; const a = wrongs().filter(l => !nextDay(S.lv[l.id])).sort((x, y) => missed(S.lv[y.id]) - missed(S.lv[x.id])).filter(l => l.type !== 'write' || !w++).slice(0, 5);
+  return a.sort((x, y) => (x.type === 'write') - (y.type === 'write')).map(l => l.id);
+}
+const idea = k => TAGS[k] && k !== 'other' && k !== 'output';      // 「輸出內容不符」只是現象，不是觀念
+const slips = v => Object.keys(v.m).filter(idea).sort((a, b) => v.m[b] - v.m[a]).map(k => TAGS[k]);
+function drilled(v, good) {
+  const due = !nextDay(v), t = dayNo(); if (good) drill.good++;
+  if (good && due) { v.n = (v.n || 0) + 1; v.d = t; return v.n >= 2 ? '隔了幾天還是答得很穩，這一關算熟了。' : '這次答得很穩。7 天後會再出現一次，看你是不是真的記住了。'; }
+  if (good) return v.n >= 2 ? '還是一樣熟。' : v.n ? `答得很穩。${dayMd(nextDay(v))} 會再出現一次。` : '答對了。今天已經練過這一關，明天再答穩一次才算。';
+  v.n = 0; v.d = t; return '最後有答對，但還不太穩。明天會再出現，到時候試著不看提示、一次答對。';
+}
+const practice = ids => { drill = { ids, i: 0, good: 0 }; play(ids[0]); };
+function review(end) {
+  R = null; drill = null; const ws = wrongs(), ids = roundOf(), at = l => nextDay(S.lv[l.id]), later = ws.map(at).filter(x => x > 0).sort((a, b) => a - b)[0], c = {};
+  ws.forEach(l => Object.keys(S.lv[l.id].m).filter(idea).forEach(k => (c[k] = c[k] || []).push(l.id))); const top = Object.entries(c).sort((a, b) => b[1].length - a[1].length).slice(0, 5);
+  const list = (name, a) => a.length ? `<h3>${name}</h3><ul class="redo">${a.map(l => `<li><button class="alt" data-r="${esc(l.id)}">${esc(l.id)}　${esc(l.title)}</button><small>${TYPE[l.type]}，答錯過 ${missed(S.lv[l.id])} 次${at(l) > 0 ? `，${dayMd(at(l))} 再複習` : ''}</small></li>`).join('')}</ul>` : '';
+  app.innerHTML = `<div class="teach"><header class="top c1 on-dark"><div class="wrap"><button id="back">回地圖</button><h1>錯題複習</h1></div></header><div class="wrap">
+  <section>${end ? `<h2>這一輪複習完了</h2><p>${end.ids.length} 關裡，有 <b>${end.good} 關</b>答得很穩。</p>` : '<p>這裡是你答錯過、後來有過關的關卡。再練一次會記得更牢，複習不會影響成績。</p>'}
+  ${ids.length ? `<div class="row"><button class="go" id="rgo">${end ? '再複習' : '開始複習'} ${ids.length} 關</button></div>` : `<p><b>今天沒有要複習的關卡了。</b>${later ? `下一次是 ${dayMd(later)}。` : ''}</p>`}<p id="sync">${syncText()}</p></section>
+  ${top.length ? `<section><h2>要小心的觀念</h2><ul class="care">${top.map(([k, a]) => `<li><b>${esc(TAGS[k])}</b>　${esc(a.slice(0, 6).join('、'))}${a.length > 6 ? ` 等 ${a.length} 關` : ''}</li>`).join('')}</ul></section>` : ''}
+  <section><h2>答錯過的關卡</h2><p>答得穩，7 天後會再出現一次。連續兩次都穩就算熟了。答得不穩，隔天再練。</p>${list('可以複習', ws.filter(l => at(l) === 0))}${list('過幾天再複習', ws.filter(l => at(l) > 0))}${list('已經熟了', ws.filter(l => at(l) < 0))}</section></div></div>`;
+  $('#back').onclick = () => { map(); scrollTo(0, 0); }; if (ids.length) $('#rgo').onclick = () => practice(ids); $$('[data-r]').forEach(b => b.onclick = () => practice([b.dataset.r]));
+}
 /* ---------- 關卡 ---------- */
 const opts = (L, stdin, t) => ({ stdin, files: (t && t.files) || L.files, args: (t && t.args) || L.args });
 const fileBox = (n, t) => `<div>檔案 <code>${esc(n)}</code><pre>${t ? esc(t) : '（空的）'}</pre></div>`;
@@ -178,7 +221,7 @@ function play(id, keep) {
   const L = byId[id], q = rec(id);
   R = Object.assign({ id, a: 0, h: 0, solved: false, was: !!q.s, src: '', order: [], picked: false, out: {} }, keep || {});
   if (!keep) { R.src = S.draft[id] || L.start || L.code || ''; if (L.type === 'bug') R.src = L.code; if (L.type === 'parsons') { const all = [...L.lines, ...(L.fake || []).map(f => f.t)]; const real = L.lines.length; R.frag = all; do R.pool = shuffle(all.map((_, i) => i)); while (real > 1 && R.pool.filter(k => k < real).every((k, i) => k === i)); } }
-  app.innerHTML = `<header class="top c${look(chOf(L))} on-dark"><div class="wrap"><button id="back">${backTo()}</button><h1>${esc(L.title)}<small>${esc(L.id)}　${esc(L.concept || '')}</small></h1><button id="hint" ${(L.hints || []).length ? '' : 'hidden'}>提示</button></div></header>
+  app.innerHTML = `<header class="top c${look(chOf(L))} on-dark"><div class="wrap"><button id="back">${backTo()}</button><h1>${esc(L.title)}<small>${drill ? `複習 ${drill.i + 1}／${drill.ids.length}　` : ''}${esc(L.id)}　${esc(L.concept || '')}</small></h1><button id="hint" ${(L.hints || []).length ? '' : 'hidden'}>提示</button></div></header>
   <div class="tale c${look(chOf(L))}"><div class="wrap">${golem(look(chOf(L)), false)}<div><div>${(L.story || []).map(p => `<p>${esc(p)}</p>`).join('')}</div></div></div></div>
   <div class="wrap play"><section id="work"><p class="ask">${esc(L.ask)}</p>${L.stdin && L.type !== 'write' ? `<p>鍵盤輸入：<code>${esc(L.stdin)}</code></p>` : ''}${L.args ? `<p>執行指令：<code>${esc(L.args.join(' '))}</code></p>` : ''}${L.files ? `<div class="cmp">${Object.entries(L.files).map(([n, t]) => fileBox(n, t)).join('')}</div>` : ''}${L.show ? `<div class="cmp"><div>${L.stdin ? `輸入 <code>${esc(L.stdin)}</code> 時，` : ''}輸出要長這樣${L.dots || /\t/.test(L.show) ? '（· 是空白，→ 是 tab）' : ''}<pre>${esc(L.dots || /\t/.test(L.show) ? vis(L.show) : L.show)}</pre></div></div>` : ''}<div id="act" style="display:grid;gap:14px"></div><div id="fb" aria-live="polite"></div></section><section class="stage" id="stage"></section></div>`;
   $('#back').onclick = leave;
@@ -187,8 +230,8 @@ function play(id, keep) {
   ACT[L.type](L); if (!keep) scrollTo(0, 0);
   if (R.solved) win(L, true);
 }
-const peeking = () => !!sandbox && sandbox.to === 'levels', backTo = () => peeking() ? '回關卡內容' : sandbox ? '回編輯器' : '回地圖';
-const leave = () => { if (sandbox) { const b = sandbox, id = R && R.id; sandbox = null; setCourse(b.C); S = b.S; R = null; if (b.to === 'levels') { lvSel = id || lvSel; return gate(levelsPage, 1); } return EDITOR.show(); } map(); scrollTo(0, 0); };
+const peeking = () => !!sandbox && sandbox.to === 'levels', backTo = () => peeking() ? '回關卡內容' : sandbox ? '回編輯器' : drill ? '回複習' : '回地圖';
+const leave = () => { if (sandbox) { const b = sandbox, id = R && R.id; sandbox = null; setCourse(b.C); S = b.S; R = null; if (b.to === 'levels') { lvSel = id || lvSel; return gate(levelsPage, 1); } return EDITOR.show(); } if (drill) review(); else map(); scrollTo(0, 0); };
 /* 選項和碎片每次打開關卡都重新洗牌。碎片洗完如果剛好就是答案，再洗一次 */
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const fb = (h, c) => { const f = $('#fb'); if (f) f.innerHTML = h ? `<div class="fb ${c || ''}">${h}</div>` : ''; };
@@ -202,13 +245,19 @@ function solved(L, note) {
   if (R.solved) return; R.solved = true; R.a++;
   const q = rec(L.id), easy = ['write', 'bug'].includes(L.type) ? [2, 6] : [1, 3];
   let s = R.a <= easy[0] && !R.h ? 3 : R.a <= easy[1] && R.h <= 1 ? 2 : 1; if (R.quizMiss) s = Math.min(s, 2);
-  if (counted()) q.a++; q.s = Math.max(q.s, s); R.s = s; R.note = note || ''; delete S.draft[L.id]; save(); win(L); sync();
+  if (drill) R.told = drilled(q, s === 3); else { if (counted()) q.a++; q.s = Math.max(q.s, s); if (L.type === 'write') keepSrc(L.id, 1); } R.s = s; R.note = note || ''; delete S.draft[L.id]; save(); win(L); sync();
 }
 function win(L, quiet) {
   const i = LEVELS.indexOf(L), last = i === LEVELS.length - 1 || (!!sandbox && !peeking()), tail = (!sandbox || peeking()) && (last || LEVELS[i + 1].ch !== L.ch) ? (chOf(L).end || []).concat(last ? EPILOGUE : []) : [], wait = last ? '' : shut(LEVELS[i + 1]);
   $('.tale svg').outerHTML = golem(look(chOf(L)), true);
+  if (drill) {
+    const more = drill.i + 1 < drill.ids.length, old = slips(S.lv[L.id]);
+    fb(`<h3>答對了</h3><p>${R.note ? esc(R.note) + '　' : ''}${esc(R.told)}</p>${old.length ? `<p>以前在這裡弄錯過：${esc(old.join('、'))}。</p>` : ''}<p id="sync">${syncText()}</p><div class="row"><button class="go" id="next">${more ? `下一關（${drill.i + 2}／${drill.ids.length}）` : '看結果'}</button></div>`, 'ok on-dark');
+    $('#next').onclick = () => { if (more) { drill.i++; play(drill.ids[drill.i]); } else review(drill); scrollTo(0, 0); };
+  } else {
   fb(`<h3>${L.boss ? esc(chOf(L).golem || '石偶') + '醒了' : '銘文生效了'}</h3><p>${R.note ? esc(R.note) + '　' : ''}得到 ${R.s} 枚印。${R.s < 3 ? '想拿滿可以重玩，不看提示、少試幾次。' : ''}</p>${tail.map(p => `<p style="font-family:var(--kai);font-size:19px">${esc(p)}</p>`).join('')}${wait ? `<p>目前開放的關卡都到這裡了，下一關${md(wait)}開放。</p>` : ''}<p id="sync">${syncText()}</p><div class="row"><button class="go" id="next">${last || wait ? backTo() : '下一塊石碑'}</button><button class="alt" id="again">重玩</button></div>`, 'ok on-dark');
   $('#next').onclick = () => { if (last || wait) leave(); else play(LEVELS[i + 1].id); scrollTo(0, 0); }; $('#again').onclick = () => play(L.id);
+  }
   if (['predict', 'type', 'trace'].includes(L.type)) stepper(L.code, CVM.run(L.code, opts(L, L.stdin)));
   if (!quiet) $('#fb').scrollIntoView({ block: 'nearest' });
 }
@@ -370,24 +419,24 @@ const ACT = {
     }; draw();
   },
   write(L) {
-    $('#act').innerHTML = `${editor()}${L.stdin ? `<label for="in"><b>測試用的鍵盤輸入</b><input id="in" value="${esc(L.stdin)}" autocomplete="off" style="font-family:var(--mono)"></label>` : ''}<div class="row"><button class="alt" id="run">執行看看</button><button class="go" id="sub">交給師父</button></div><p style="font-size:14px;color:var(--mut)">「執行看看」不算次數。從外面貼上的字數會留在學習紀錄裡。</p>`; wire();
+    $('#act').innerHTML = `${editor()}${L.stdin ? `<label for="in"><b>測試用的鍵盤輸入</b><input id="in" value="${esc(L.stdin)}" autocomplete="off" style="font-family:var(--mono)"></label>` : ''}<div class="row"><button class="alt" id="run">執行看看</button><button class="go" id="sub">交給師父</button></div><p style="font-size:14px;color:var(--mut)">「執行看看」不算次數。從外面貼上的字數會留在學習紀錄裡。${online() && !R.was ? '按「交給師父」之後，老師看得到你的程式，請不要在裡面寫姓名或學號。' : ''}</p>`; wire();
     $('#run').onclick = () => { const r = CVM.run(R.src, opts(L, $('#in') ? $('#in').value : '')); gutter(r.error ? r.error.line : 0); stepper(R.src, r);
       fb(r.error || r.warnings.length ? `<h3>${r.error ? (r.phase === 'compile' ? '編譯沒有通過' : '執行到一半停住了') : '可以執行，但有警告'}</h3>${report(r)}` : `<h3>執行完成</h3><div class="cmp"><div>輸出<pre>${esc(cut(r.out)) || '（沒有輸出）'}</pre></div></div>`, r.error ? '' : 'info'); };
-    $('#sub').onclick = () => { if (R.solved) return; const src = R.src, j = judge(L, src); if (j) { miss(j.tag); fb(j.h); $('#fb').scrollIntoView({ block: 'nearest' }); } else quiz(L, src); };
+    $('#sub').onclick = () => { if (R.solved) return; const src = R.src, j = judge(L, src); keepSrc(L.id, 0); if (j) { miss(j.tag); fb(j.h); $('#fb').scrollIntoView({ block: 'nearest' }); } else quiz(L, src); };
   }
 };
 
 /* ---------- 教師登入 ----------
    帳號密碼由 Google 後台核對，這裡只保管臨時鑰匙，關掉分頁就沒了。
    全班成績和標準答案都要拿鑰匙向後台要，網頁裡沒有。 */
-const TKEY = 'stele-teacher'; let AUTH = null, ROWS = null, WEEK = null, cls = '', SOLS = null, lvSel = '';
+const TKEY = 'stele-teacher'; let AUTH = null, ROWS = null, WEEK = null, cls = '', SOLS = null, lvSel = '', statCh = '', PR = { lv: '', who: '' };
 const token = () => { try { return sessionStorage.getItem(TKEY) || ''; } catch (_) { return ''; } }, isSuper = () => !!AUTH && AUTH.role === 'super';
-const forget = () => { AUTH = null; ROWS = null; WEEK = null; SOLS = null; cls = ''; try { sessionStorage.removeItem(TKEY); } catch (_) {} };
+const forget = () => { AUTH = null; ROWS = null; WEEK = null; SOLS = null; cls = ''; one = ''; PR = { lv: '', who: '' }; try { sessionStorage.removeItem(TKEY); } catch (_) {} };
 const signOut = () => { const t = token(); forget(); if (t) post({ v: 1, act: 'logout', t }).catch(() => {}); if (location.hash === '#teacher') loginPage(); else location.hash = 'teacher'; say('已登出'); };
 const roleName = () => isSuper() ? '超級帳號' : '教師帳號';
 /* 帶著鑰匙問後台。鑰匙過期就回登入畫面，連不上回傳 null */
-async function staff(act) {
-  let r; try { r = await post({ v: 1, act, t: token(), course: C.id }); } catch (_) { return null; }
+async function staff(act, more) {
+  let r; try { r = await post(Object.assign({ v: 1, act, t: token(), course: C.id }, more)); } catch (_) { return null; }
   if (r.error === 'login') { forget(); loginPage('登入已經過期，請再登入一次。'); return { ok: false, gone: true }; }
   return r;
 }
@@ -430,25 +479,26 @@ function teacher() {
   R = null;
   app.innerHTML = `<div class="teach"><header class="top c2 on-dark"><div class="wrap"><button id="back">回遊戲</button><h1>教師後台<small>${esc(C.title)}：看出誰卡在哪個觀念</small></h1><button id="tout">登出</button></div></header><div class="wrap">
   <section><p>目前登入：<b>${esc(AUTH.u)}</b>（${roleName()}）</p>${isSuper() ? '<div class="row"><button id="tlv">看每一關的內容</button><button class="alt" id="ted">關卡編輯器</button></div>' : ''}
-  <div class="row"><button class="go" id="trf">更新成績</button><span id="tcs"></span><span id="tst" role="status"></span></div><div id="twk">${weekText()}</div>
+  <div class="row"><button class="go" id="trf">更新成績</button><button class="alt" id="tone">看單一學生</button><span id="tcs"></span><span id="tst" role="status"></span></div><div id="twk">${weekText()}</div>
   ${COURSES.length > 1 ? `<div class="row"><b>切換課程</b>${COURSES.map(c => `<button class="alt" data-c="${esc(c.id)}" ${c.id === C.id ? 'disabled' : ''}>${esc(c.title)}</button>`).join('')}</div>` : ''}</section><div id="tr"></div></div></div>`;
   $('#back').onclick = () => { location.hash = 'map'; }; $('#tout').onclick = signOut; if (isSuper()) { $('#tlv').onclick = () => { location.hash = 'levels'; }; $('#ted').onclick = () => { location.hash = 'editor'; }; }
-  $$('[data-c]').forEach(b => b.onclick = async () => { save(); if (await useCourse(b.dataset.c)) { ROWS = null; WEEK = null; SOLS = null; cls = ''; lvSel = ''; load(); teacher(); } else say('找不到這門課的檔案'); });
-  $('#trf').onclick = pull;
+  $$('[data-c]').forEach(b => b.onclick = async () => { save(); if (await useCourse(b.dataset.c)) { ROWS = null; WEEK = null; SOLS = null; cls = ''; lvSel = ''; statCh = ''; one = ''; PR = { lv: '', who: '' }; load(); teacher(); } else say('找不到這門課的檔案'); });
+  $('#trf').onclick = pull; $('#tone').onclick = () => { if (ROWS) openOne(roll(cls).some(x => x.id === one) ? one : ''); else openOne(''); };
   if (ROWS) classView(); else pull();
 }
+const took = r => { ROWS = r.rows; WEEK = { plan: r.plan, now: r.now, bad: r.bad, all: r.all }; };
 async function pull() {
   const st = $('#tst'), cid = C.id; $('#trf').disabled = true; st.textContent = '讀取全班成績中…'; const r = await staff('class');
   if (!st.isConnected || (r && r.gone) || C.id !== cid) return; $('#trf').disabled = false;
   if (!r || !r.ok) { st.textContent = '讀取失敗，請再按一次「更新成績」。'; return; }
-  ROWS = r.rows; WEEK = { plan: r.plan, now: r.now, bad: r.bad }; $('#twk').innerHTML = weekText(); classView();
+  took(r); $('#twk').innerHTML = weekText(); classView();
 }
 function classView() {
-  const all = [...new Set(ROWS.map(r => r[1]))].sort(); if (!all.includes(cls)) cls = ''; const rs = cls ? ROWS.filter(r => r[1] === cls) : ROWS, last = rs.map(r => r[3]).sort().pop();
+  const all = [...new Set([...ROWS, ...(WEEK.all || []).map(r => [0, r[1]])].map(r => r[1]))].sort(); if (!all.includes(cls)) cls = ''; const rs = cls ? ROWS.filter(r => r[1] === cls) : ROWS, last = rs.map(r => r[3]).sort().pop();
   $('#tcs').innerHTML = all.length > 1 ? `<select id="tcl" aria-label="班級"><option value="">全部班級</option>${all.map(x => `<option ${x === cls ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : '';
   if ($('#tcl')) $('#tcl').onchange = e => { cls = e.target.value; classView(); };
-  $('#tst').textContent = rs.length ? `${rs.length} 位學生有紀錄，最後一筆在 ${last}` : '';
-  if (rs.length) analyse(rs.map(r => r[2])); else $('#tr').innerHTML = '<section><p>還沒有學生交成績。</p></section>';
+  $('#tst').textContent = rs.length ? `${rs.length} 位學生有紀錄，最後一筆在 ${last}` : '還沒有學生交成績。';
+  analyse(rs);
 }
 
 /* ---------- 超級帳號：每一關的內容 ---------- */
@@ -485,22 +535,161 @@ function showLevel(id, up) {
   $('#ltry').onclick = () => GAME.trial(C, id, 'levels'); $('#lpre').onclick = () => showLevel(LEVELS[i - 1].id, 1); $('#lnex').onclick = () => showLevel(nx.id, 1);
   if (up) { $('nav .on').scrollIntoView({ block: 'nearest' }); $('#lv').focus({ preventScroll: true }); scrollTo(0, 0); }
 }
+/* ---------- 落後名單 ----------
+   下一週開始時，前面開放的關卡還沒做完就算落後。最後一週沒有下一週，給 7 天 */
+const dueOn = (plan, l) => { const d = opening(plan, '', l); return d === 'later' ? '' : plan.map(p => p[0]).filter(x => x > d).sort()[0] || new Date(Date.parse(d) + 6048e5).toISOString().slice(0, 10); };
+const passed = (o, l) => !!(o.lv[l.id] && o.lv[l.id].s), mid = a => { a = a.slice().sort((x, y) => x - y); const k = a.length >> 1; return !a.length ? 0 : a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2; };
+/* 已經過期限的關卡，和本週還在期限內的關卡 */
+const duty = () => { const { plan, now } = WEEK, due = [], week = []; if (plan) LEVELS.forEach(l => { if (opening(plan, now, l)) return; const d = dueOn(plan, l); (d <= now ? due : week).push(l); }); return { due, week }; };
+function behind(by, broken) {
+  const { plan, all } = WEEK, { due, week } = duty(), seen = new Set(), last = Object.fromEntries(ROWS.map(r => ['_' + r[0], r[3]])), none = [], late = [], part = [];
+  (all || ROWS.map(r => [r[0], r[1], r[4]])).forEach(([id, c, nick]) => {
+    if (seen.has(id) || (cls && c !== cls)) return; seen.add(id); if (broken.has(id)) return;
+    const o = by['_' + id], x = { id, c, nick, last: last['_' + id] || '' }; if (!o || !Object.keys(o.lv).length) return none.push(x);
+    x.late = due.filter(l => !passed(o, l)).length; x.week = week.filter(l => passed(o, l)).length; x.at = LEVELS.find(l => !passed(o, l)); if (x.late) late.push(x); else if (x.week < week.length) part.push(x);
+  });
+  late.sort((a, b) => b.late - a.late || a.id.localeCompare(b.id)); const many = !cls && new Set([...late, ...part].map(x => x.c)).size > 1;
+  const who = x => `<b>${lk(x.id)}</b>${x.nick ? '　' + esc(x.nick) : ''}`, at = x => x.at ? esc(x.at.id + ' ' + x.at.title) : '';
+  const table = (a, k) => `<div class="scroll" tabindex="0" role="region" aria-label="${k}"><table class="list"><thead><tr><th scope="col">學生</th>${many ? '<th scope="col">班級</th>' : ''}${k === '落後名單' ? '<th scope="col">落後</th>' : ''}<th scope="col">停在</th><th scope="col">本週</th><th scope="col">最後儲存</th></tr></thead><tbody>${a.map(x => `<tr><th scope="row">${who(x)}</th>${many ? `<td>${esc(x.c)}</td>` : ''}${k === '落後名單' ? `<td class="bad">${x.late} 關</td>` : ''}<td>${at(x)}</td><td>${week.length ? x.week + '／' + week.length + ' 關' : '沒有新關卡'}</td><td>${esc(x.last)}</td></tr>`).join('')}</tbody></table></div>`;
+  const html = `<section><h2>落後名單</h2>${!plan ? '<p>要先設定每週進度，才能判斷誰落後。請到試算表的「銘文師後台」選單，按「5. 設定每週進度」。</p>' : !due.length ? `<p>${week.length ? '第一批關卡還在期限內，目前沒有人落後。' : '還沒有開放任何關卡。'}</p>` : `<p>前幾週開放的關卡還沒做完，就會列在這裡。現在應該要做到 <b>${esc(due[due.length - 1].id)}</b>。</p>${late.length ? `<p><b>${late.length} 人落後</b></p>${table(late, '落後名單')}<div class="row"><button class="alt" id="tlate">複製落後名單</button></div>` : `<p><b>${seen.size > none.length ? '玩過的學生都有跟上。' : '還沒有學生開始玩。'}</b></p>`}`}
+  ${part.length ? `<details><summary>沒有落後，但本週還沒做完（${part.length} 人）</summary>${table(part, '本週還沒做完')}</details>` : ''}
+  ${none.length ? `<details ${plan && due.length ? 'open' : ''}><summary>還沒開始玩（${none.length} 人）</summary><p>沒有發出去的備用代碼也會列在這裡。到「代碼名單」把它的「啟用」改成「否」就不會出現，要發的時候再改回「是」。</p><ul class="codes">${none.map(x => `<li>${who(x)}${!cls && x.c ? `<small>${esc(x.c)}</small>` : ''}</li>`).join('')}</ul></details>` : ''}
+  ${all ? '' : '<p class="bad">後台還是舊版，看不到還沒開始玩的學生。請照「使用說明」更新 Code.gs，再重新部署。</p>'}</section>`;
+  return { html, size: seen.size, tsv: () => [['代碼', '名字', '班級', '落後幾關', '停在', '最後儲存'], ...late.map(x => [x.id, x.nick, x.c, x.late, x.at ? x.at.id + ' ' + x.at.title : '', x.last])] };
+}
+/* ---------- 每關統計 ----------
+   至少 5 個人作答過才挑出來提醒，人太少時數字不準 */
+function levelStats(st) {
+  const rows = LEVELS.map(l => {
+    const a = st.map(o => o.lv[l.id]).filter(v => v && v.a), n = a.length, m = {}; a.forEach(v => Object.keys(v.m).forEach(k => { if (k !== 'other') m[k] = (m[k] || 0) + 1; }));
+    const x = { l, n, ok: a.filter(v => v.s).length, tries: mid(a.map(v => v.a)), hint: a.filter(v => v.h).length, min: mid(a.map(v => v.t)) / 60, tag: Object.entries(m).sort((p, q) => q[1] - p[1])[0], why: [], bad: 0 }; if (n < 5) return x;
+    const pass = x.ok / n, hint = x.hint / n, lots = ['write', 'bug'].includes(l.type) ? 6 : 3;
+    if (pass < .7) { x.why.push(`只有 ${pct(x.ok, n)} 通過`); x.bad += 1 + .7 - pass; } if (x.tries >= lots) { x.why.push(`通常要試 ${x.tries} 次`); x.bad += .6 + Math.min(1, x.tries / lots / 5); } if (hint >= .5) { x.why.push(`${pct(x.hint, n)} 的人看過提示`); x.bad += hint / 2; }
+    return x; });
+  const top = rows.filter(x => x.bad).sort((a, b) => b.bad - a.bad).slice(0, 6), chs = CHAPTERS.filter(c => rows.some(x => x.l.ch === c.id && x.n)); const has = c => chs.some(x => String(x.id) === String(c)), up = WEEK.plan ? weekly(WEEK.plan, WEEK.now).upto : null;
+  if (!has(statCh)) statCh = String(up && has(up.ch) ? up.ch : chs.length ? chs[chs.length - 1].id : '');
+  const table = () => `<table class="list"><thead><tr><th scope="col">關卡</th><th scope="col">作答</th><th scope="col">通過</th><th scope="col">嘗試</th><th scope="col">看提示</th><th scope="col">分鐘</th><th scope="col">最常答錯的觀念</th></tr></thead><tbody>${rows.filter(x => String(x.l.ch) === statCh).map(x => `<tr><th scope="row">${esc(x.l.id + ' ' + x.l.title)}</th>${x.n ? `<td>${x.n} 人</td><td ${x.n >= 5 && x.ok / x.n < .7 ? 'class="bad"' : ''}>${pct(x.ok, x.n)}</td><td>${x.tries} 次</td><td>${pct(x.hint, x.n)}</td><td>${x.min < .95 ? '不到 1' : Math.round(x.min)}</td><td>${x.tag ? `${esc(TAGS[x.tag[0]])}（${x.tag[1]} 人）` : ''}</td>` : '<td colspan="6">還沒有人作答</td>'}</tr>`).join('')}</tbody></table>`;
+  return { html: `<section><h2>每關統計</h2><h3>先看這幾關</h3>${top.length ? `<ul class="care">${top.map(x => `<li><b>${esc(x.l.id + ' ' + x.l.title)}</b>　${x.why.join('，')}（${x.n} 人作答）${x.tag && x.tag[1] > 1 ? `。最常答錯：${esc(TAGS[x.tag[0]])}（${x.tag[1]} 人）` : ''}</li>`).join('')}</ul>` : `<p>${rows.some(x => x.n >= 5) ? '目前沒有特別卡的關卡。' : '至少 5 個人作答過的關卡，才會挑出來提醒。'}</p>`}
+  <div class="row"><label for="tch"><b>看哪一章</b></label><select id="tch">${chs.map(c => `<option value="${esc(c.id)}" ${String(c.id) === statCh ? 'selected' : ''}>第 ${esc(c.id)} 章　${esc(c.name || c.title || '')}</option>`).join('')}</select></div><div class="scroll" id="tcht" tabindex="0" role="region" aria-label="每關統計">${table()}</div><p class="tip">嘗試和分鐘取中位數，也就是一半的人比它多、一半的人比它少。</p></section>`,
+    wire: () => { $('#tch').onchange = e => { statCh = e.target.value; $('#tcht').innerHTML = table(); }; } };
+}
+/* ---------- 學生的程式 ----------
+   親手刻題交給師父的程式。打開時會在老師的瀏覽器用同一組測試重新檢查，不看學生送來的紀錄 */
+const recheck = (L, src) => {
+  let j; try { j = JUDGE.evaluate(L, src); } catch (_) { return { text: '這份程式沒辦法檢查', more: '' }; }
+  if (j.ok) return { ok: true, text: '', more: '' };
+  const t = j.t.label || `第 ${j.i + 1} 組測試`, e = j.r && j.r.error;
+  if (j.kind === 'error') return { text: j.r.phase === 'compile' ? '編譯沒有通過' : '執行到一半停住', more: `<p>${j.i ? esc(t) + '，' : ''}第 ${e.line} 行：${esc(e.zh)}</p>` };
+  if (j.kind === 'out') return { text: '輸出不對', more: `<p>${esc(t)}${j.t.in ? `，輸入 <code>${esc(j.t.in)}</code>` : ''}</p>${compare(j.r.out, j.t.out).replace('你的輸出', '學生的輸出')}` };
+  return { text: { swap: '沒有照題目宣告變數', must: '輸出對，但寫法不符', slow: '輸出對，但太花力氣', leak: '輸出對，但記憶體沒有歸還' }[j.kind], more: j.note ? `<p>${esc(j.note)}。</p>` : '' };
+};
+const levelNo = k => { const i = LEVELS.findIndex(l => l.id === k); return i < 0 ? 1e9 : i; }, levelName = k => byId[k] ? esc(k + ' ' + byId[k].title) : esc(k);
+/* 列出程式並一份一份重新檢查。rec1 找出那一關的紀錄，title 決定標題寫學生還是關卡，none 是有過關卻沒有程式的，alive 回傳 false 就停下來 */
+async function progCards(box, rows, rec1, title, none, unit, alive, see) {
+  const only = rows.length === 1;
+  box.innerHTML = `${rows.length ? '<p id="psum" role="status">重新檢查中…</p>' : ''}${none.length ? `<p>有過關紀錄，但沒有存到程式：${none.slice(0, 12).join('、')}${none.length > 12 ? ` 等 ${none.length} ${unit}` : ''}。可能是這個功能上線前過關的，或程式還沒補存。</p>` : ''}${rows.map((x, i) => { const v = rec1(x);
+    return `<details data-i="${i}" ${only ? 'open' : ''}><summary><span>${title(x)}</span><em>檢查中…</em></summary><p>${esc(x[3])} 交出${v ? `，試了 ${v.a} 次，看提示 ${v.h} 次，貼上 ${v.p} 字${v.u < 0 ? '' : v.u ? '，說得出自己的程式' : '，<span class="bad">答不出自己程式的問題</span>'}` : ''}</p><div class="why"></div><b>交出的程式</b>${codeView(x[4])}<div class="row"><button class="alt" data-c="${i}">複製這份程式</button>${see ? `<button class="alt" data-one="${esc(x[0])}">看這位學生</button>` : ''}</div></details>`; }).join('')}`;
+  box.querySelectorAll('[data-c]').forEach(b => b.onclick = () => copy(rows[b.dataset.c][4]));
+  let bad = 0;
+  for (const [i, x] of rows.entries()) {      // 一份一份檢查，畫面才不會卡住
+    await new Promise(ok => setTimeout(ok)); if (!alive()) return;
+    const L = byId[x[1]], d = box.querySelector(`[data-i="${i}"]`), e = d.querySelector('em'); if (!L || L.type !== 'write') { e.textContent = L ? '這一關現在不是親手刻題，沒有檢查' : '課程裡已經沒有這一關，沒有檢查'; continue; }
+    const c = recheck(L, x[4]), odd = x[2] && !c.ok; if (odd) bad++; e.className = odd ? 'bad' : c.ok && x[2] ? 'ok' : '';
+    e.textContent = odd ? `紀錄是過關，但重新檢查沒通過：${c.text}` : x[2] ? '過關，重新檢查也通過' : c.ok ? '程式對了，還沒回答師父的問題' : `還沒過關：${c.text}`; d.querySelector('.why').innerHTML = c.more;
+  }
+  if (rows.length) { const p = box.querySelector('#psum'), k = rows.filter(x => x[2]).length; p.className = bad ? 'bad' : ''; p.textContent = bad ? `重新檢查完成，有 ${bad} 份紀錄是過關、但檢查沒通過。可能是題目後來改過，也可能是紀錄被動過，建議請他當面說明。` : k ? '重新檢查完成，過關的程式都通過測試。' : '重新檢查完成。'; }
+}
+function progView(st, by) {
+  const ls = LEVELS.filter(l => l.type === 'write'), n = l => st.filter(o => o.lv[l.id] && o.lv[l.id].a).length, some = ls.filter(n), rec1 = (id, k) => ((by['_' + id] || { lv: {} }).lv[k]) || null; let turn = 0;
+  if (!some.some(l => l.id === PR.lv)) PR.lv = ''; if (!st.some(o => o.id === PR.who)) PR.who = '';
+  const name = id => `<b>${esc(id)}</b>${nickOf(id)}`;
+  const html = `<section id="prog"><h2>學生的程式</h2>${!some.length ? '<p>還沒有人做到親手刻題。</p>' : `<p>這裡是親手刻題按「交給師父」的程式。還沒過關時只留最近一份，過關的那一份會一直留著，重玩也不會換掉。</p>
+  <div class="row"><span class="duo"><label for="plv"><b>關卡</b></label><select id="plv"><option value="">全部關卡</option>${some.map(l => `<option value="${esc(l.id)}">${esc(l.id)}　${esc(l.title)}（${n(l)} 人）</option>`).join('')}</select></span><span class="duo"><label for="pst"><b>學生</b></label><select id="pst"><option value="">全部學生</option>${st.map(o => `<option value="${esc(o.id)}">${esc(o.id)}${nickOf(o.id)}</option>`).join('')}</select></span></div><p id="pmsg" role="status"></p><div id="pout"></div>`}</section>`;
+  /* 有過關紀錄，卻沒有存到程式 */
+  const lost = rows => { const has = new Set(rows.map(r => r[0] + ' ' + r[1])); return st.filter(o => !PR.who || o.id === PR.who).flatMap(o => ls.filter(l => (!PR.lv || l.id === PR.lv) && passed(o, l) && !has.has(o.id + ' ' + l.id)).map(l => PR.lv ? name(o.id) : levelName(l.id))); };
+  async function show() {
+    const me = ++turn, msg = $('#pmsg'), box = $('#pout'); box.innerHTML = ''; $('#plv').value = PR.lv; $('#pst').value = PR.who;
+    if (!PR.lv && !PR.who) { msg.textContent = '選一關，看全班怎麼寫。選一位學生，看他寫過的每一關。'; return; }
+    msg.textContent = '讀取程式中…'; const r = await staff('src', { lv: PR.lv, who: PR.who }); if (me !== turn || !msg.isConnected || (r && r.gone)) return;
+    if (!r || !r.ok) { msg.textContent = r && r.error === 'bad' ? '後台還是舊版，沒有存學生的程式。請照「使用說明」更新 Code.gs，再重新部署。' : '讀取失敗。請檢查網路，再按上面的「更新成績」。'; return; }
+    const ids = new Set(st.map(o => o.id)), rows = r.rows.filter(x => ids.has(x[0])).sort((a, b) => levelNo(a[1]) - levelNo(b[1]) || a[0].localeCompare(b[0], 'en', { numeric: true })), none = lost(rows);
+    msg.textContent = !rows.length ? '沒有找到程式。' : `${rows.length} 份程式，其中 ${rows.filter(x => x[2]).length} 份過關。${rows.length === 1 ? '' : '點開就能看內容。'}`;
+    progCards(box, rows, x => rec1(x[0], x[1]), x => (PR.who && !PR.lv ? `<b>${levelName(x[1])}</b>` : name(x[0])) + (PR.who || PR.lv ? '' : '　' + levelName(x[1])), none, PR.lv ? '人' : '關', () => me === turn && box.isConnected, 1);
+  }
+  return { html, wire: () => {
+    if (some.length) { $('#plv').onchange = e => { PR.lv = e.target.value; show(); }; $('#pst').onchange = e => { PR.who = e.target.value; show(); }; show(); }
+    $$('[data-see]').forEach(b => b.onclick = () => { [PR.who, PR.lv] = b.dataset.see.split(' '); show(); $('#prog').scrollIntoView({ block: 'start' }); $('#plv').focus({ preventScroll: true }); });
+  } };
+}
+const pct = (a, b) => Math.round(a / b * 100) + '%', tsv = rows => rows.map(r => r.map(c => String(c).replace(/^[=+@-]/, "'$&").replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
 const nickOf = id => { const r = (ROWS || []).find(x => x[0] === id); return r && r[4] ? `　${esc(r[4])}` : ''; };
-function analyse(codes) {
-  const by = {}; let bad = 0;
+const worry = o => LEVELS.flatMap(l => { const v = o.lv[l.id], a = []; if (!v) return a; if (!v.s && v.a >= 5) a.push([`卡在 ${l.id} ${l.title}，試了 ${v.a} 次`, l.type === 'write' && l.id]); if (l.type === 'write' && v.s && v.p >= 40 && v.u === 0) a.push([`${l.id} 有貼上 ${v.p} 字，且答不出自己程式的問題。建議請他口頭說明`, l.id]); return a; });
+function analyse(rs) {
+  const by = {}, broken = new Set();
   const time = o => Object.values(o.lv).reduce((n, v) => n + v.t, 0);
-  codes.forEach(c => { const o = dec(c); if (o) by['_' + o.id] = o; else bad++; }); const lost = bad ? `<p style="color:var(--red);font-weight:700">有 ${bad} 位學生的資料讀不出來，已略過。</p>` : '';
+  rs.forEach(r => { const o = dec(r[2]); if (o) by['_' + o.id] = o; else broken.add(r[0]); }); const lost = broken.size ? `<p style="color:var(--red);font-weight:700">有 ${broken.size} 位學生的資料讀不出來，已略過。</p>` : '';
   const st = Object.values(by).sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true })), box = $('#tr');
-  if (!st.length) { box.innerHTML = `<section>${lost}</section>`; return; }
-  const ok = (o, l) => o.lv[l.id] && o.lv[l.id].s, prog = o => LEVELS.filter(l => ok(o, l)).length, sorted = st.map(prog).sort((a, b) => a - b), med = sorted.length % 2 ? sorted[sorted.length >> 1] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+  ROWS.forEach(r => { if (!by['_' + r[0]]) { const o = dec(r[2]); if (o) by['_' + o.id] = o; else broken.add(r[0]); } });      // 換過班的學生，也要找得到成績
+  const bh = behind(by, broken), wire = () => { if ($('#tlate')) $('#tlate').onclick = () => copy(tsv(bh.tsv())); }; if (!st.length) { box.innerHTML = (lost ? `<section>${lost}</section>` : '') + bh.html; return wire(); }
+  const med = mid(st.map(o => LEVELS.filter(l => passed(o, l)).length)), stat = levelStats(st);
   const tag = {}; st.forEach(o => { const seen = new Set(); Object.values(o.lv).forEach(v => Object.keys(v.m).forEach(k => seen.add(k))); seen.forEach(k => { tag[k] = (tag[k] || 0) + 1; }); });
   const top = Object.entries(tag).filter(x => x[0] !== 'other').sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const care = []; st.forEach(o => LEVELS.forEach(l => { const v = o.lv[l.id]; if (!v) return; if (!v.s && v.a >= 5) care.push([o.id, `卡在 ${l.id} ${l.title}，試了 ${v.a} 次`]); if (l.type === 'write' && v.s && v.p >= 40 && v.u === 0) care.push([o.id, `${l.id} 有貼上 ${v.p} 字，且答不出自己程式的問題。建議請他口頭說明`]); }));
-  box.innerHTML = `<section>${lost}<div class="key3"><p><b>${st.length}</b>位學生</p><p><b>${med}</b>關，全班通關數的中位數（共 ${LEVELS.length} 關）</p><p><b>${st.filter(o => ok(o, LEVELS[LEVELS.length - 1])).length}</b>位全部通關</p></div></section>
+  const care = st.flatMap(o => worry(o).map(x => [o.id, ...x])), prog = progView(st, by);
+  box.innerHTML = `<section>${lost}<div class="key3"><p><b>${st.length}</b>位學生玩過（名單有 ${bh.size} 組代碼）</p><p><b>${med}</b>關，全班通關數的中位數（共 ${LEVELS.length} 關）</p><p><b>${st.filter(o => passed(o, LEVELS[LEVELS.length - 1])).length}</b>位全部通關</p></div></section>${bh.html}
   <section><h2>下節課可以先補的觀念</h2><div class="bars">${top.map(([k, n]) => `<div>${esc(TAGS[k])}<span style="width:${n / st.length * 100}%"></span>${n} 人</div>`).join('') || '<p>還沒有答錯的紀錄。</p>'}</div></section>
-  <section><h2>需要關心的學生</h2>${care.length ? `<ul class="care">${care.map(c => `<li><b>${esc(c[0])}${nickOf(c[0])}</b>　${esc(c[1])}</li>`).join('')}</ul>` : '<p>目前沒有。</p>'}<p style="font-size:14px;color:var(--mut)">大量貼上程式只是提醒，不是作弊的證據。</p></section>
-  <section><h2>每人每關</h2><p>格子裡是嘗試次數。顏色越深代表拿到越多印，紅色是試過但還沒通過。</p><div class="scroll" tabindex="0" role="region" aria-label="每人每關"><table><thead><tr><th scope="col">代碼</th><th scope="col">分鐘</th>${LEVELS.map(l => `<th scope="col" title="${esc(l.title)}">${l.id}</th>`).join('')}</tr></thead><tbody>${st.map(o => `<tr><th scope="row">${esc(o.id)}${nickOf(o.id)}</th><td>${Math.round(time(o) / 60)}</td>${LEVELS.map(l => { const v = o.lv[l.id]; return `<td>${v && v.a ? `<i class="${v.s ? 's' + v.s : 'x'}" title="${esc(l.title)}">${v.a}</i>` : '<i></i>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><div class="row"><button class="alt" id="tsv">複製成表格（可貼進試算表）</button></div></section>`;
-  $('#tsv').onclick = () => { const rows = [['代碼', '開始日期', '關卡', '嘗試', '提示', '秒數', '印', '說得出自己的程式', '貼上字數', '迷思']]; st.forEach(o => LEVELS.forEach(l => { const v = o.lv[l.id]; if (v) rows.push([o.id, o.day, "'" + l.id, v.a, v.h, v.t, v.s, v.u < 0 ? '' : v.u, v.p, Object.entries(v.m).map(([k, n]) => TAGS[k] + '×' + n).join('；')]); })); copy(rows.map(r => r.map(c => String(c).replace(/^[=+@-]/, "'$&").replace(/[\t\n]/g, ' ')).join('\t')).join('\n')); };
+  <section><h2>需要關心的學生</h2>${care.length ? `<ul class="care">${care.map(c => `<li><b>${lk(c[0])}${nickOf(c[0])}</b>　${esc(c[1])}${c[2] ? `　<button class="alt sm" data-see="${esc(c[0])} ${esc(c[2])}">看程式</button>` : ''}</li>`).join('')}</ul>` : '<p>目前沒有。</p>'}<p style="font-size:14px;color:var(--mut)">大量貼上程式只是提醒，不是作弊的證據。</p></section>
+  ${prog.html}${stat.html}
+  <section><h2>每人每關</h2><p>格子裡是嘗試次數。顏色越深代表拿到越多印，紅色是試過但還沒通過。</p><div class="scroll" tabindex="0" role="region" aria-label="每人每關"><table><thead><tr><th scope="col">代碼</th><th scope="col">分鐘</th>${LEVELS.map(l => `<th scope="col" title="${esc(l.title)}">${l.id}</th>`).join('')}</tr></thead><tbody>${st.map(o => `<tr><th scope="row">${lk(o.id)}${nickOf(o.id)}</th><td>${Math.round(time(o) / 60)}</td>${LEVELS.map(l => { const v = o.lv[l.id]; return `<td>${v && v.a ? `<i class="${v.s ? 's' + v.s : 'x'}" title="${esc(l.title)}">${v.a}</i>` : '<i></i>'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><div class="row"><button class="alt" id="tsv">複製成表格（可貼進試算表）</button></div></section>`;
+  wire(); stat.wire(); prog.wire();
+  $('#tsv').onclick = () => { const rows = [['代碼', '開始日期', '關卡', '嘗試', '提示', '秒數', '印', '說得出自己的程式', '貼上字數', '迷思']]; st.forEach(o => LEVELS.forEach(l => { const v = o.lv[l.id]; if (v) rows.push([o.id, o.day, "'" + l.id, v.a, v.h, v.t, v.s, v.u < 0 ? '' : v.u, v.p, Object.entries(v.m).map(([k, n]) => TAGS[k] + '×' + n).join('；')]); })); copy(tsv(rows)); };
+}
+
+/* ---------- 單一學生 ----------
+   代碼等於學生的密碼，所以不放進網址。重新整理之後要再選一次 */
+let one = '', fromY = 0, oneTurn = 0;
+const lk = id => `<button class="lk" data-one="${esc(id)}">${esc(id)}</button>`, openOne = id => { one = id; if (location.hash === '#student') { studentPage(); scrollTo(0, 0); } else { fromY = scrollY; location.hash = 'student'; } };
+app.addEventListener('click', e => { const b = e.target.closest('[data-one]'); if (b && AUTH) openOne(b.dataset.one); });
+const roll = c => { const m = new Map(); (WEEK.all || []).concat(ROWS.map(r => [r[0], r[1], r[4]])).forEach(([id, k, nick]) => { if (!m.has(id) && (!c || k === c)) m.set(id, { id, c: k, nick: nick || '' }); }); return [...m.values()].sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true })); };
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5), short = t => t.slice(5, 10).split('-').map(Number).join('/') + t.slice(10);
+async function studentPage() {
+  R = null; const me = ++oneTurn, here = () => me === oneTurn && location.hash === '#student';
+  if (!ROWS) {
+    app.innerHTML = '<p class="boot">讀取全班成績中…</p>'; const r = await staff('class'); if (!here() || (r && r.gone)) return;
+    if (!r || !r.ok) { app.innerHTML = '<div class="teach"><div class="wrap"><section><p>讀取失敗，請檢查網路。</p><div class="row"><button class="go" id="re">再試一次</button><button class="alt" id="back">回教師後台</button></div></section></div></div>'; $('#re').onclick = studentPage; $('#back').onclick = () => { location.hash = 'teacher'; }; return; }
+    took(r);
+  }
+  const everyone = roll(''), me1 = everyone.find(x => x.id === one), list = roll(cls); if (me1 && !list.includes(me1) && !list.some(x => x.id === one)) list.unshift(me1); const k = list.findIndex(x => x.id === one), go = i => list[i] ? () => openOne(list[i].id) : null;
+  app.innerHTML = `<div class="teach"><header class="top c2 on-dark"><div class="wrap"><button id="back">回教師後台</button><h1>${me1 ? esc(me1.nick || me1.id) : '單一學生'}<small>${me1 ? `代碼 ${esc(me1.id)}${me1.c ? '　' + esc(me1.c) : ''}` : esc(C.title)}</small></h1><button id="tout">登出</button></div></header><div class="wrap">
+  <section><div class="row"><span class="duo"><label for="ost"><b>學生</b></label><select id="ost"><option value="">選一位學生</option>${list.map(x => `<option value="${esc(x.id)}">${esc(x.id)}${x.nick ? '　' + esc(x.nick) : ''}</option>`).join('')}</select></span><button class="alt" id="opre" ${k > 0 ? '' : 'disabled'}>上一位</button><button class="alt" id="onex" ${list[k + 1] ? '' : 'disabled'}>下一位</button><button class="alt" id="ore">更新</button></div>${cls ? `<p class="tip">目前只列出 ${esc(cls)} 的學生。</p>` : ''}</section><div id="obody"></div></div></div>`;
+  $('#ost').value = me1 ? one : ''; $('#ost').onchange = e => { if (e.target.value) openOne(e.target.value); }; $('#opre').onclick = go(k - 1); $('#onex').onclick = go(k + 1); $('#ore').onclick = () => { ROWS = null; studentPage(); };
+  $('#back').onclick = () => { location.hash = 'teacher'; }; $('#tout').onclick = signOut; if (!me1) return;
+  const box = $('#obody'), row = ROWS.find(r => r[0] === one), o = row && dec(row[2]);
+  if (!row || (o && !Object.keys(o.lv).length)) { box.innerHTML = '<section><h2>還沒開始玩</h2><p>這位學生還沒有任何紀錄。</p></section>'; return; }
+  if (!o) { box.innerHTML = '<section><p class="bad">這位學生的資料讀不出來。</p><p>可能是「學生總覽」最右邊的「進度資料」被改過。這位學生在原本那台電腦再過一關，就會重新存一次。</p></section>'; return; }
+  /* 和同班同學比。不到 5 個人時不比，數字不準 */
+  const peers = ROWS.filter(r => r[1] === row[1]).map(r => dec(r[2])).filter(Boolean), many = peers.length >= 5, n = LEVELS.filter(l => passed(o, l)).length, { due, week } = duty(), late = due.filter(l => !passed(o, l)).length, at = LEVELS.find(l => !passed(o, l)), mins = Math.round(Object.values(o.lv).reduce((t, v) => t + v.t, 0) / 60), ideas = {};
+  Object.entries(o.lv).forEach(([id, v]) => Object.entries(v.m).forEach(([t, c]) => { if (!c || !idea(t)) return; const x = ideas[t] = ideas[t] || { n: 0, ls: [] }; x.n += c; x.ls.push(id); }));
+  const top = Object.entries(ideas).sort((a, b) => b[1].n - a[1].n).slice(0, 8), warn = worry(o), wrong = LEVELS.filter(l => passed(o, l) && missed(o.lv[l.id])).map(l => o.lv[l.id]), revd = wrong.filter(v => v.d), stop = at ? `目前停在 ${esc(at.id + ' ' + at.title)}。` : '';
+  const state = `<p>${!at ? '<b>全部過關了。</b>' : !WEEK.plan ? stop : late ? `<b class="bad">落後 ${late} 關。</b>現在應該要做到 ${esc(due[due.length - 1].id)}，${stop}` : `<b>${due.length ? '有跟上進度。' : week.length ? '第一批關卡還在期限內。' : ''}</b>${stop}`}${at && week.length ? `本週的關卡做了 ${week.filter(l => passed(o, l)).length}／${week.length} 關。` : ''}</p>`, miss1 = Object.values(o.lv).reduce((t, v) => t + missed(v), 0);
+  const med = l => { const a = peers.map(p => p.lv[l.id]).filter(v => v && v.a).map(v => v.a); return a.length >= 5 ? `<small>全班 ${mid(a)}</small>` : ''; };
+  const chs = CHAPTERS.map(c => ({ c, ls: LEVELS.filter(l => l.ch === c.id) })).filter(x => x.ls.some(l => o.lv[l.id] || due.includes(l) || week.includes(l))), openCh = at && chs.some(x => x.c.id === at.ch) ? at.ch : chs.length ? chs[chs.length - 1].c.id : '';
+  const when = l => { const v = o.lv[l.id], d = WEEK.plan ? dueOn(WEEK.plan, l) : ''; return v && v.s ? `<span data-when="${esc(l.id)}">讀取中…</span>` : d && d <= WEEK.now ? '<span class="bad">過了期限</span>' : ''; };
+  const line = l => { const v = o.lv[l.id], sh = WEEK.plan && opening(WEEK.plan, WEEK.now, l); return `<tr><th scope="row">${esc(l.id + ' ' + l.title)}<small>${TYPE[l.type]}</small></th>${v && (v.a || v.s) ? `<td>${v.s ? seals(v.s) : '<span class="bad">還沒過</span>'}</td><td>${v.a} 次${med(l)}</td><td>${v.h ? v.h + ' 個' : '沒看'}</td><td>${v.t < 57 ? '不到 1' : Math.round(v.t / 60)}</td><td class="wide">${Object.entries(v.m).filter(x => x[1]).sort((a, b) => b[1] - a[1]).map(([t, c]) => esc(TAGS[t]) + (c > 1 ? '×' + c : '')).join('、')}</td>` : `<td colspan="5">${v && v.t ? '打開過，還沒交答案' : sh ? '還沒開放' : '還沒做'}</td>`}<td>${when(l)}</td></tr>`; };
+  box.innerHTML = `<section><div class="key3"><p><b>${n}</b>關過關（共 ${LEVELS.length} 關${many ? `，全班中位數 ${mid(peers.map(p => LEVELS.filter(l => passed(p, l)).length))}` : ''}）</p><p><b>${LEVELS.reduce((t, l) => t + (o.lv[l.id] ? o.lv[l.id].s : 0), 0)}</b>枚印${n ? `（這 ${n} 關最多拿 ${n * 3} 枚）` : ''}</p><p><b>${mins}</b>分鐘，花在關卡上的時間${many ? `（全班中位數 ${mid(peers.map(p => Math.round(Object.values(p.lv).reduce((t, v) => t + v.t, 0) / 60)))}）` : ''}</p></div>
+  ${state}<p>${o.day ? `${esc(o.day)} 開始玩，` : ''}最後一次儲存是 ${esc(row[3])}。<span id="olast"></span></p></section>
+  ${warn.length ? `<section><h2>要注意的地方</h2><ul class="care">${warn.map(x => `<li>${esc(x[0])}</li>`).join('')}</ul></section>` : ''}
+  <section><h2>常答錯的觀念</h2>${top.length ? `<ul class="care">${top.map(([t, x]) => `<li><b>${esc(TAGS[t])}</b>　${x.n} 次，在 ${esc(x.ls.slice(0, 6).join('、'))}${x.ls.length > 6 ? ` 等 ${x.ls.length} 關` : ''}</li>`).join('')}</ul>` : `<p>${miss1 ? `答錯過 ${miss1} 次，但看不出是弄錯哪個觀念。可以看下面每一關的紀錄。` : '還沒有答錯的紀錄。'}</p>`}
+  ${wrong.length ? `<p>錯題複習：答錯過、後來有過關的有 ${wrong.length} 關，${revd.length ? `複習過 ${revd.length} 關，其中 ${revd.filter(v => v.n >= 2).length} 關熟了。最後一次複習是 ${dayMd(Math.max(...revd.map(v => v.d)))}。` : '還沒有複習過。'}</p>` : ''}</section>
+  <section id="olv"><h2>每一關</h2>${chs.map(({ c, ls }) => `<details ${c.id === openCh ? 'open' : ''}><summary>第 ${esc(c.id)} 章　${esc(c.name)}（${ls.filter(l => passed(o, l)).length}／${ls.length} 關）</summary><div class="scroll" tabindex="0" role="region" aria-label="第 ${esc(c.id)} 章的紀錄"><table class="list"><thead><tr><th scope="col">關卡</th><th scope="col">印</th><th scope="col">嘗試</th><th scope="col">提示</th><th scope="col">分鐘</th><th scope="col">答錯的觀念</th><th scope="col">第一次過關</th></tr></thead><tbody>${ls.map(line).join('')}</tbody></table></div></details>`).join('')}${chs.length < CHAPTERS.length ? '<p class="tip">還沒開放、也沒有紀錄的章節不列出來。</p>' : ''}</section>
+  <section id="prog"><h2>寫過的程式</h2><p id="pmsg" role="status">讀取中…</p><div id="pout"></div></section>`;
+  const r = await staff('student', { who: one }); if (!here() || (r && r.gone)) return; const msg = $('#pmsg');
+  if (!r || !r.ok) { $$('[data-when]').forEach(e => { e.textContent = '讀不到'; }); msg.textContent = r && r.error === 'bad' ? '後台還是舊版，看不到過關時間和程式。請照「使用說明」更新 Code.gs，再重新部署。' : '過關時間和程式讀取失敗。請檢查網路，再按上面的「更新」。'; return; }
+  const first = Object.fromEntries(r.dates.map(x => ['_' + x[0], x[1]])); let newest = '', where = null, tardy = 0;
+  $$('[data-when]').forEach(e => { const l = byId[e.dataset.when], t = first['_' + l.id] || '', d = WEEK.plan ? dueOn(WEEK.plan, l) : '', x = t && d ? daysBetween(d, t.slice(0, 10)) + 1 : 0; if (t > newest) { newest = t; where = l; } if (x > 0) tardy++; e.innerHTML = t ? esc(short(t)) + (x > 0 ? `<small class="bad">晚 ${x} 天</small>` : '') : '沒有紀錄'; });
+  if (where) $('#olast').textContent = `最近一次過關是 ${short(newest)} 的 ${where.id}。${tardy ? `有 ${tardy} 關超過期限才過關。` : ''}`;
+  const rows = r.src.filter(x => x[0] === one).sort((a, b) => levelNo(a[1]) - levelNo(b[1])), has = new Set(rows.map(x => x[1])), none = LEVELS.filter(l => l.type === 'write' && passed(o, l) && !has.has(l.id)).map(l => esc(l.id + ' ' + l.title));
+  msg.textContent = rows.length ? `${rows.length} 份程式，其中 ${rows.filter(x => x[2]).length} 份過關。點開就能看內容。` : none.length ? '沒有找到程式。' : '還沒有交出親手刻題的程式。';
+  progCards($('#pout'), rows, k => o.lv[k[1]] || null, x => `<b>${levelName(x[1])}</b>`, none, '關', here);
 }
 
 /* ---------- 啟動 ---------- */
@@ -510,9 +699,9 @@ const useCourse = id => new Promise(ok => { if (!COURSES.some(c => c.id === id))
   const e = document.createElement('script'); e.src = 'course-' + id + '.js'; e.onload = () => { if (!loaded[id]) return ok(false); setCourse(loaded[id]); ok(true); }; e.onerror = () => ok(false); document.head.append(e); });
 /* 給關卡編輯器用 */
 window.GAME = { app, esc, say, copy, codeView, course: () => C, loaded, setCourse, useCourse: async id => { const k = await useCourse(id); if (k) load(); return k; },
-  trial: (course, id, to) => { if (!isSuper()) return; sandbox = { C, S, to: to || 'editor' }; setCourse(course); S = blank(); S.id = '試玩'; play(id); scrollTo(0, 0); } };
+  trial: (course, id, to) => { if (!isSuper()) return; drill = null; sandbox = { C, S, to: to || 'editor' }; setCourse(course); S = blank(); S.id = '試玩'; play(id); scrollTo(0, 0); } };
 setInterval(() => { if (R && !R.solved && !document.hidden && !R.was && !sandbox) { const q = rec(R.id); q.t++; if (q.t % 10 === 0) save(); if (q.t % 180 === 0) soon(5); } }, 1000);
-addEventListener('pagehide', () => { save(); if (!sandbox && dirty() && navigator.sendBeacon) navigator.sendBeacon(URLS, JSON.stringify({ v: 1, course: C.id, id: S.id, code: enc(S), name: S.nameNew ? S.name : undefined })); });
+addEventListener('pagehide', () => { save(); if (!sandbox && dirty() && navigator.sendBeacon) navigator.sendBeacon(URLS, JSON.stringify(parcel(enc(S), S.nameNew ? S.name : undefined))); });
 addEventListener('online', () => soon(2));
 /* ---------- 20 分鐘沒有動作就自動登出 ----------
    老師和學生都適用。同一台電腦開好幾個分頁時，有一個在用就算有動作 */
@@ -534,30 +723,30 @@ setInterval(tick, 5000); document.addEventListener('visibilitychange', tick); ad
 /* 沒送出的成績和寫到一半的程式，先留在這台電腦，輸入同一個代碼就會接回來 */
 const seat = id => KEY + '@' + id;
 function seatOut() {
-  const late = dirty(), kept = late && (fails || !navigator.onLine) ? '還沒送出的進度留在這台電腦，下次在這裡輸入同一個代碼，就會補送。' : '進度有存好，輸入代碼就能接著玩。'; if (late || !online() || Object.keys(S.draft).length) try { localStorage.setItem(seat(S.id), JSON.stringify(S)); } catch (_) {}
-  if (late) post({ v: 1, course: C.id, id: S.id, code: enc(S), name: S.nameNew ? S.name : undefined }).catch(() => {});
+  const late = dirty(), kept = late && (fails || !navigator.onLine) ? '還沒送出的進度留在這台電腦，下次在這裡輸入同一個代碼，就會補送。' : '進度有存好，輸入代碼就能接著玩。'; if (late || !online() || Object.keys(S.draft).length || Object.keys(S.src).length) try { localStorage.setItem(seat(S.id), JSON.stringify(S)); } catch (_) {}
+  if (late) post(parcel(enc(S), S.nameNew ? S.name : undefined)).catch(() => {});
   clearTimeout(timer); fails = 0; S = blank(); try { localStorage.removeItem(KEY); } catch (_) {} return kept;
 }
 function unstash() {
   let x = null; try { x = JSON.parse(localStorage.getItem(seat(S.id))); localStorage.removeItem(seat(S.id)); } catch (_) {} if (!x || x.id !== S.id || !x.lv) return;
-  Object.keys(x.lv).forEach(k => { S.lv[k] = better(S.lv[k], x.lv[k]); }); S.draft = x.draft || {}; if (x.day < S.day) S.day = x.day;
+  Object.keys(x.lv).forEach(k => { S.lv[k] = better(S.lv[k], x.lv[k]); }); S.draft = x.draft || {}; S.src = x.src || {}; if (x.day < S.day) S.day = x.day;
   if (x.nameNew || S.plan === null) { S.name = x.name; S.nameNew = x.nameNew; } if (S.plan === null) { S.plan = x.plan; S.now = x.now; }
 }
 function idleOut(why) {
   if (sandbox) { setCourse(sandbox.C); S = sandbox.S; sandbox = null; } else if (location.hash === '#editor') EDITOR.save();
   const t = token(), kept = S.id && !why ? seatOut() : ''; forget(); if (t) post({ v: 1, act: 'logout', t }).catch(() => {});
   mark(); R = null; const note = why || '20 分鐘沒有動作，已經自動登出。';
-  if (/^#(teacher|levels|editor)$/.test(location.hash)) loginPage(note); else if (S.id) map(); else start(note + kept); scrollTo(0, 0);
+  if (/^#(teacher|student|levels|editor)$/.test(location.hash)) loginPage(note); else if (S.id) map(); else start(note + kept); scrollTo(0, 0);
 }
 
-const route = () => { if (sandbox) { setCourse(sandbox.C); S = sandbox.S; sandbox = null; } R = null; if (location.hash === '#teacher') gate(teacher); else if (location.hash === '#levels') gate(levelsPage, 1); else if (location.hash === '#editor') gate(EDITOR.show, 1); else if (S.id) map(); else start(); scrollTo(0, 0); };
+const route = () => { if (sandbox) { setCourse(sandbox.C); S = sandbox.S; sandbox = null; } R = null; const y = location.hash === '#teacher' ? fromY : 0; if (location.hash !== '#student') fromY = 0; if (location.hash === '#teacher') gate(teacher); else if (location.hash === '#student') gate(studentPage); else if (location.hash === '#levels') gate(levelsPage, 1); else if (location.hash === '#editor') gate(EDITOR.show, 1); else if (S.id) map(); else start(); scrollTo(0, y); };
 addEventListener('hashchange', route);
 const boot = async d => {
   const want = new URLSearchParams(location.search).get('course') || (d && d.cid) || COURSES[0].id;
   if (!await useCourse(want) && !await useCourse(COURSES[0].id)) { app.innerHTML = '<p class="boot">課程檔讀取失敗。請確認 courses.js 裡的課程代號，和 course-代號.js 的檔名一致，而且檔案內容沒有語法錯誤。</p>'; return; }
   document.title = C.title; load(); if (d && d.S && d.S.id) S = d.S;
   if (signedIn() && seenAt() && Date.now() - seenAt() >= LIMIT) return idleOut(); mark();
-  if (d && d.R && byId[d.R.id] && !/teacher|editor|levels/.test(location.hash)) play(d.R.id, d.R); else route(); if (dirty()) soon(3);
+  if (d && d.R && byId[d.R.id] && !/teacher|student|editor|levels/.test(location.hash)) play(d.R.id, d.R); else route(); if (dirty()) soon(3);
 };
 const hot = window.claude && window.claude.hot;
 if (hot && hot.snapshot) hot.snapshot(() => sandbox ? { cid: sandbox.C.id, S: sandbox.S } : { cid: C && C.id, S, R });

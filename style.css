@@ -119,3 +119,13 @@ td i{display:grid;place-items:center;width:36px;height:32px;border-radius:4px;fo
 #idle{position:fixed;left:50%;top:14px;transform:translateX(-50%);width:max-content;max-width:92vw;background:var(--red);color:#fff;border-radius:8px;padding:12px 18px;font-weight:700;pointer-events:none;z-index:10;box-shadow:0 4px 0 rgba(19,33,31,.25)}#idle:empty{display:none}
 .gate .note{color:var(--ink);font-weight:700;font-size:16px;margin:0}
 .fb #sync{font-size:15px}.fb #sync:empty{display:none}
+/* 落後名單與每關統計 */
+.list th,.list td{text-align:left;padding:8px 18px 8px 0;font-size:15px}.list tbody th{font-weight:400}.list tbody tr+tr>*{border-top:1px solid var(--line)}.teach .bad{color:var(--red);font-weight:700}.teach h3{font-size:19px}.teach .tip{font-size:14px;color:var(--mut)}
+.codes{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 18px}.codes small{display:block;color:var(--mut);font-size:14px}
+/* 錯題複習 */
+#rv{margin-top:14px;background:var(--red)}.redo{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px 18px}.redo button{width:100%;text-align:left}.redo small{display:block;margin-top:4px;color:var(--mut);font-size:14px}
+/* 學生的程式和單一學生 */
+.teach .duo{display:flex;gap:10px;align-items:center;min-width:0;max-width:100%}.teach .duo b{white-space:nowrap}.teach .duo select{min-width:0}
+.lk{background:none;color:var(--azur);box-shadow:none;border-radius:4px;padding:2px 0;min-height:28px;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.list small{display:block;color:var(--mut);font-size:13px;font-weight:400}.list small.bad{color:var(--red);font-weight:700}.list .wide{white-space:normal;min-width:12em}#olv{gap:4px}.teach details{min-width:0}.teach details[open]{grid-template-columns:minmax(0,1fr)}.teach details>.scroll{min-width:0;max-width:100%}
+#pout{display:grid;gap:10px}#pout details{border:2px solid var(--line);border-radius:8px;padding:4px 14px;min-width:0}#pout details[open]{padding-bottom:14px}#pout summary{justify-content:space-between;flex-wrap:wrap;gap:4px 16px;text-decoration:none;font-weight:400}#pout summary>span{overflow-wrap:anywhere}#pout em{font-style:normal;font-size:15px;color:var(--mut)}#pout em.ok{color:var(--jade2);font-weight:700}#pout em.bad{color:var(--red);font-weight:700}#pout .why{display:grid;gap:8px}#pout .why:empty{display:none}#pout details>b{display:block}#pout details>*+*{margin-top:10px}#pout .code{max-width:100%}.care button.sm{min-height:36px;padding:4px 12px;font-size:14px}

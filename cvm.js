@@ -698,6 +698,7 @@ function exec(ast, opt, warn) {
       i += m[0].length - 1;
       let fl = m[1], w = m[2] === '*' ? next('*', 'int').v : +(m[2] || 0), pr = m[3] === undefined ? -1 : m[3] === '*' ? next('*', 'int').v : +(m[3] || 0);
       if (w < 0) { fl += '-'; w = -w; }
+      if (w > 60000 || o.length > 60000 || (pr > 60000 && m[5] !== 's')) crash('output limit', '輸出太多了。檢查 printf 的欄寬和小數位數，是不是寫得太大。', 'format');
       const c = m[5], h = x => fl.includes(x); let s, sign = '', num = false;
       if (c === '%') { o.push(37); continue; }
       if ('diuoxX'.includes(c)) {
